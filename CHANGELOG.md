@@ -289,20 +289,25 @@ New refusals, each of an input 0.6.1 accepted or crashed on:
   9999 (was `OverflowError`), or one whose `tzinfo` gives an offset
   `datetime` rejects, a day or more or not a `timedelta` (was `ValueError`
   or `TypeError`). For a time that is not a `datetime`, 0.6.1's
-  `verify_witness`, `verify_witness_step` and `verify_timestamp_token` used
-  the current time if Python treats it as false (`0`, `""`, `False`, `[]`),
-  used what its `astimezone` method returned if it had one (an
-  `arrow.Arrow`, or an object that claims through `__class__` to be a
-  `datetime`), and otherwise raised `AttributeError`. On a witness with no
+  `verify_witness`, `verify_witness_step` and `verify_timestamp_token`
+  substituted the current time if Python treats it as false (`0`, `""`,
+  `False`, `[]`), and otherwise called its `astimezone` method and used
+  what that returned. So an `arrow.Arrow`, or an object that claims through
+  `__class__` to be a `datetime`, stood in for a verification time, and a
+  value with no such method raised `AttributeError`. On a witness with no
   token to check, 0.6.1 returned its verdict for each of these times.
-  Called directly, `validate_token_time` refuses the same times as `now`
-  (0.6.1 used what an `astimezone` method returned and otherwise raised
-  `AttributeError`), and holds the genTime to the same rules (0.6.1
-  accepted a genTime that compares with a `datetime`, such as an
-  `arrow.Arrow`, and otherwise raised `TypeError`, `OverflowError` or
-  `ValueError`, except where an earlier check already refused the record
-  for another reason). Each check reads a time's UTC offset once, so a
-  `tzinfo` whose answer changes between calls cannot
+  Called directly, `validate_token_time` refuses each of these times as
+  `now` and as the genTime. 0.6.1 called `now.astimezone` and used what it
+  returned. It compared the genTime with `>` and `<` as given, and called
+  the genTime's `astimezone` only to word a refusal. So a genTime that
+  compares with a `datetime`, such as an `arrow.Arrow`, passed when it
+  fell within both bounds, and 0.6.1 raised an interpreter exception
+  (`TypeError`, `OverflowError`, `ValueError` or `AttributeError` among
+  them) for a genTime it could not compare, or could not format when it
+  came to refuse it. A refusal shows no more of a time than the wall time
+  and UTC offset the check read: it never calls the value's own `repr`,
+  which can raise or ask the `tzinfo` again. Each check reads a time's UTC
+  offset once, so a `tzinfo` whose answer changes between calls cannot
   make it read the time as the process's local time. A bare record
   filename with no `records=` refuses (was `IndexError`). The duplicate
   token-path rule keys on Unicode's canonical caseless match, so eleven
@@ -315,10 +320,11 @@ New refusals, each of an input 0.6.1 accepted or crashed on:
   failed as postdating the verifier time under `TZ=Asia/Tokyo`. An
   out-of-range `now` raised `OverflowError`, and a rejected offset
   `ValueError` or `TypeError`. For a `now` that is not a `datetime`, 0.6.1
-  used the current time if Python treats it as false (`0`, `""`, `False`,
-  `[]`), used what its `astimezone` method returned if it had one, and
-  otherwise raised `AttributeError`, so a falsy `now` or an `arrow.Arrow`
-  set to the current time verified the chain.
+  substituted the current time if Python treats it as false (`0`, `""`,
+  `False`, `[]`), and otherwise called its `astimezone` method and used
+  what that returned. So a falsy `now`, or an `arrow.Arrow` set to the
+  current time, verified the chain, and a value with no such method raised
+  `AttributeError`.
   Each entry reads `now` as `receipt.tsa` reads its
   verification time, before it reads a file or runs OpenSSL, and names why
   it refuses. With no release and `require_chain=False`, 0.6.1's
@@ -355,9 +361,10 @@ New refusals, each of an input 0.6.1 accepted or crashed on:
   lowercase hex characters; presented key ids must be `str`; without
   `cryptography`, the OpenSSL fallback refuses a key that is not an Ed25519
   PEM public key (a DER SPKI, a private key, a P-224 key), as the primary path
-  does; `read_producer_public_key` reads only inside the anchor directory,
-  without following links; a bytes-subclass signature's refusal names its
-  type rather than its length.
+  does; `read_producer_public_key` reads only inside the anchor directory
+  and follows no link below it (the anchor directory itself may be a link,
+  as in 0.6.1); a bytes-subclass signature's refusal names its type rather
+  than its length.
 - `receipt._names`: a portable component is at most 255 bytes, and pinned
   suffixes must be exactly `str`.
 
@@ -373,17 +380,19 @@ Inputs that now verify, each refused in 0.6.1 for a reason that was not true:
   registered in `sys.modules`. On Python 3.11 to 3.13 a spec's module-level
   annotations are therefore evaluated, as they are when the file runs.
 
-Without `cryptography`, the OpenSSL fallback verifies a signature over the
-empty message only where the installed OpenSSL decides one. After the key
-and pin checks, it runs `pkeyutl` on RFC 8032's empty-message test vector,
-and goes on to the caller's signature only if OpenSSL accepts the vector's
-signature and refuses it with one bit flipped. OpenSSL 4.1 passes, so a
-valid signature over the empty message verifies there, as in 0.6.1 and
-0.6.2. OpenSSL 3.6 fails `pkeyutl` on every empty message, so 0.6.1 and
-0.6.2 refused every such signature, valid or not, as a failed signature;
-the fallback now refuses it and names why: this OpenSSL does not verify a
-signature over the empty message. With `cryptography`, a valid signature
-over the empty message verifies.
+Without `cryptography`, the OpenSSL fallback verifies every signature with
+`openssl pkeyutl`, and verifies one over the empty message only where that
+`pkeyutl` decides one. After the key and pin checks, it runs `pkeyutl` on
+RFC 8032's empty-message test vector, and goes on to the caller's signature
+only if `pkeyutl` accepts the vector's signature and refuses it with one
+bit flipped. OpenSSL 4.1's `pkeyutl` passes, so a valid signature over the
+empty message verifies there, as in 0.6.1 and 0.6.2. OpenSSL 3.6's
+`pkeyutl` fails on every empty message, so 0.6.1 and 0.6.2 refused every
+such signature, valid or not, as a failed signature; the fallback now
+refuses it and names why: this OpenSSL's `pkeyutl` does not verify a
+signature over the empty message. OpenSSL 3.6.4's `dgst -verify` does
+decide the vector, and the fallback does not use it. With `cryptography`,
+a valid signature over the empty message verifies.
 
 `verify_commit` logs the certificate's `subjectAlternativeName` that gh
 enforced, even if the caller's `buildConfigURI` is also allowlisted, and
