@@ -1611,22 +1611,41 @@ def _utc_instant(value: datetime, label: str) -> datetime:
     ``date`` or another field cannot move the instant. The type check asks
     ``type(value)``, because ``isinstance`` takes an object's word for its
     ``__class__`` (reviews of #98).
+
+    A refusal shows the wall time, and the offset once ``datetime`` has
+    accepted it, as this function read them. It never formats the value, its
+    ``tzinfo`` or the offset object a ``tzinfo`` returned. ``repr`` and
+    ``str`` run the caller's code, which can raise anything
+    (``repr(10**5000)`` raises ``ValueError``), can ask the ``tzinfo`` for
+    its offset a second time, and can print an offset other than the one
+    this function decided on. The offset's own methods never run either:
+    ``datetime`` subtracts it, and ``timezone`` and ``isoformat`` render it,
+    from its ``timedelta`` fields, whatever a subclass of ``timedelta``
+    overrides (independent review of #98).
     """
 
     if not issubclass(type(value), datetime):
-        raise TsaError(f"{label} must be a timezone-aware datetime: {value!r}")
+        raise TsaError(
+            f"{label} must be a timezone-aware datetime: the value given is not "
+            "a datetime"
+        )
+    day = datetime.date(value)
+    clock = datetime.time(value)
+    wall = datetime.combine(day, clock).isoformat()
     try:
         offset = datetime.utcoffset(value)
     except (TypeError, ValueError) as exc:
-        raise TsaError(f"{label} has no valid UTC offset: {value!r}") from exc
+        raise TsaError(f"{label} has no valid UTC offset: {wall}") from exc
     if offset is None:
-        raise TsaError(f"{label} must be a timezone-aware datetime: {value!r}")
-    wall = datetime.combine(datetime.date(value), datetime.time(value), tzinfo=UTC)
-    try:
-        return wall - offset
-    except OverflowError as exc:
         raise TsaError(
-            f"{label} is outside the representable UTC range: {value!r}"
+            f"{label} must be a timezone-aware datetime: {wall} has no UTC offset"
+        )
+    try:
+        return datetime.combine(day, clock, tzinfo=UTC) - offset
+    except OverflowError as exc:
+        local = datetime.combine(day, clock, tzinfo=timezone(offset)).isoformat()
+        raise TsaError(
+            f"{label} is outside the representable UTC range: {local}"
         ) from exc
 
 

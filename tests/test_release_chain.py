@@ -3594,3 +3594,143 @@ def test_an_aware_verifier_time_decides_as_its_utc_instant(
         assert len(in_utc.releases) == len(in_tokyo.releases)  # type: ignore[attr-defined]
     else:
         assert in_utc == in_tokyo
+
+
+@pytest.mark.parametrize("entry", _RELEASE_CHAIN_ENTRIES)
+@pytest.mark.parametrize("hours", [-9, 9], ids=["west", "east"])
+def test_a_verifier_time_s_offset_moves_the_instant_that_decides(
+    repo: pathlib.Path, entry: str, hours: int
+) -> None:
+    """The test above passes if an entry drops the offset and reads the
+    wall time as UTC, because both of its times follow the receipts. Here
+    the offset decides. The current time written nine hours west has a wall
+    time nine hours before the receipts, and it verifies. A time one hour
+    before the receipts, past the 300-second allowance, written nine hours
+    east has a wall time eight hours after them, and it refuses as it does
+    in UTC. Each verdict flips if the wall time is read as UTC (independent
+    review of #98)."""
+
+    zone = timezone(timedelta(hours=hours))
+    current = datetime.now(timezone.utc)
+    if hours < 0:
+        verdict = _verify_with_now(entry, repo, current.astimezone(zone))
+        reference = _verify_with_now(entry, repo, current)
+        if entry == "chain":
+            assert len(verdict.releases) == len(reference.releases) == 1  # type: ignore[attr-defined]
+        else:
+            assert verdict == reference
+        return
+    earlier = current - timedelta(hours=1)
+    with pytest.raises(ReleaseChainError) as in_utc:
+        _verify_with_now(entry, repo, earlier)
+    with pytest.raises(ReleaseChainError) as in_zone:
+        _verify_with_now(entry, repo, earlier.astimezone(zone))
+    assert "postdates verifier time" in str(in_utc.value)
+    assert str(in_zone.value) == str(in_utc.value)
+
+
+class _Formatted(Exception):
+    """Raised when something formats a value these tests hand a verifier."""
+
+
+class _NeverFormatted:
+    """Mixin: every way of rendering the object raises ``_Formatted``."""
+
+    def __repr__(self) -> str:
+        raise _Formatted(f"repr of a {type(self).__name__}")
+
+    def __str__(self) -> str:
+        raise _Formatted(f"str of a {type(self).__name__}")
+
+    def __format__(self, spec: str) -> str:
+        raise _Formatted(f"format of a {type(self).__name__}")
+
+
+class _UnprintableValue(_NeverFormatted):
+    """Not a ``datetime``."""
+
+
+class _UnprintableDatetime(_NeverFormatted, datetime):
+    """A ``datetime`` whose own renderings all raise."""
+
+    def isoformat(self, *arguments: object, **keywords: object) -> str:
+        raise _Formatted("isoformat of an _UnprintableDatetime")
+
+
+class _UnprintableZone(_NeverFormatted, tzinfo):
+    """A tzinfo that answers ``utcoffset`` and counts the calls."""
+
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+        self.calls = 0
+
+    def utcoffset(self, value: datetime | None) -> object:
+        self.calls += 1
+        return self.answer
+
+    def tzname(self, value: datetime | None) -> str:
+        raise _Formatted("tzname of an _UnprintableZone")
+
+    def dst(self, value: datetime | None) -> timedelta | None:
+        raise _Formatted("dst of an _UnprintableZone")
+
+
+def _unprintable_verifier_times() -> list[tuple[str, object, str]]:
+    return [
+        (
+            "huge-int",
+            10**5000,
+            "verifier time must be a timezone-aware datetime: the value given is "
+            "not a datetime",
+        ),
+        (
+            "object",
+            _UnprintableValue(),
+            "verifier time must be a timezone-aware datetime: the value given is "
+            "not a datetime",
+        ),
+        (
+            "naive",
+            _UnprintableDatetime(2026, 1, 1),
+            "verifier time must be a timezone-aware datetime: 2026-01-01T00:00:00 "
+            "has no UTC offset",
+        ),
+        (
+            "offset-of-a-day",
+            _UnprintableDatetime(
+                2026, 1, 1, tzinfo=_UnprintableZone(timedelta(hours=24))
+            ),
+            "verifier time has no valid UTC offset: 2026-01-01T00:00:00",
+        ),
+        (
+            "year-0",
+            _UnprintableDatetime(1, 1, 1, tzinfo=_UnprintableZone(timedelta(hours=1))),
+            "verifier time is outside the representable UTC range: "
+            "0001-01-01T00:00:00+01:00",
+        ),
+    ]
+
+
+_UNPRINTABLE_VERIFIER_IDS = [case[0] for case in _unprintable_verifier_times()]
+
+
+@pytest.mark.parametrize("entry", _RELEASE_CHAIN_ENTRIES)
+@pytest.mark.parametrize(
+    "case", range(len(_UNPRINTABLE_VERIFIER_IDS)), ids=_UNPRINTABLE_VERIFIER_IDS
+)
+def test_a_release_chain_refusal_never_formats_the_callers_time(
+    repo: pathlib.Path, entry: str, case: int
+) -> None:
+    """``receipt.tsa`` used to put ``repr`` of a refused time in its
+    refusal, which each entry here passed on. ``repr(10**5000)`` raised
+    ``ValueError`` out of all three, and a ``datetime`` or tzinfo whose
+    ``__repr__`` raises raised that. The refusal now shows only the wall
+    time and offset the verifier read, so each entry refuses these by name,
+    on one reading of the offset (independent review of #98)."""
+
+    _, now, message = _unprintable_verifier_times()[case]
+    with pytest.raises(ReleaseChainError) as caught:
+        _verify_with_now(entry, repo, now)
+    assert str(caught.value) == message
+    zone = datetime.tzinfo.__get__(now) if isinstance(now, datetime) else None
+    assert zone is None or zone.calls == 1

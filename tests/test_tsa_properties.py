@@ -318,7 +318,10 @@ def test_validate_token_time_refuses_every_naive_instant(field: str, value: date
             max_future_seconds=10**40,
             max_token_lead_seconds=10**40,
         )
-    assert str(caught.value) == f"{label} must be a timezone-aware datetime: {value!r}"
+    assert str(caught.value) == (
+        f"{label} must be a timezone-aware datetime: {value.isoformat()} has no "
+        "UTC offset"
+    )
 
 
 @PROPERTY
@@ -353,7 +356,9 @@ def test_validate_token_time_refuses_every_instant_outside_utc_range(
             max_future_seconds=10**40,
             max_token_lead_seconds=10**40,
         )
-    assert str(caught.value) == f"{label} is outside the representable UTC range: {value!r}"
+    assert str(caught.value) == (
+        f"{label} is outside the representable UTC range: {value.isoformat()}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -363,11 +368,13 @@ def test_validate_token_time_refuses_every_instant_outside_utc_range(
 
 class ScriptedZone(tzinfo):
     """A tzinfo whose ``utcoffset`` gives ``answers`` in turn, then the last
-    one ever after; ``calls`` counts how often it was asked."""
+    one ever after; ``calls`` counts how often it was asked, and
+    ``rendered`` how often something formatted it."""
 
     def __init__(self, *answers: object) -> None:
         self.answers = answers
         self.calls = 0
+        self.rendered = 0
 
     def utcoffset(self, dt: datetime | None) -> object:
         answer = self.answers[min(self.calls, len(self.answers) - 1)]
@@ -381,6 +388,7 @@ class ScriptedZone(tzinfo):
         return "scripted"
 
     def __repr__(self) -> str:
+        self.rendered += 1
         return f"ScriptedZone{self.answers!r}"
 
 
@@ -420,12 +428,12 @@ def test_validate_token_time_decides_on_one_reading_of_each_offset(
     lead: int,
 ) -> None:
     """However a tzinfo's answers change from call to call,
-    ``validate_token_time`` asks it once, raises nothing but TsaError, and
-    decides exactly as it does for a fixed zone carrying that one answer: a
-    ``None`` refuses as naive and an answer ``datetime`` rejects refuses by
-    name. Before, the aware check and ``astimezone`` each asked, a second
-    ``None`` read the time as the process's local time, and a rejected
-    answer escaped as ``ValueError`` or ``TypeError``."""
+    ``validate_token_time`` asks it once, never formats it, raises nothing
+    but TsaError, and decides exactly as it does for a fixed zone carrying
+    that one answer: a ``None`` refuses as naive and an answer ``datetime``
+    rejects refuses by name. Before, the aware check and ``astimezone`` each
+    asked, a second ``None`` read the time as the process's local time, and
+    a rejected answer escaped as ``ValueError`` or ``TypeError``."""
 
     def decide(value: datetime) -> str | None:
         arguments = {"now": other, "gen_time": other, field: value}
@@ -444,15 +452,17 @@ def test_validate_token_time_decides_on_one_reading_of_each_offset(
     value = wall.replace(tzinfo=zone)
     actual = decide(value)
     assert zone.calls == 1
+    assert zone.rendered == 0
     label = "verification time" if field == "now" else "RFC 3161 genTime"
     first = answers[0]
     if first is None:
-        assert actual == f"{label} must be a timezone-aware datetime: {value!r}"
+        assert actual == (
+            f"{label} must be a timezone-aware datetime: {wall.isoformat()} has "
+            "no UTC offset"
+        )
     elif not isinstance(first, timedelta) or abs(first) >= DAY:
-        assert actual == f"{label} has no valid UTC offset: {value!r}"
+        assert actual == f"{label} has no valid UTC offset: {wall.isoformat()}"
     else:
         fixed = wall.replace(tzinfo=timezone(first))
         expected = decide(fixed)
-        if expected is not None:
-            expected = expected.replace(repr(fixed), repr(value))
         assert actual == expected
