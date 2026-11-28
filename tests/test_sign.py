@@ -7,6 +7,7 @@ unit, property, and round-trip tests only.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import inspect
 import itertools
@@ -2498,10 +2499,10 @@ def test_forced_openssl_path_refuses_what_the_cryptography_path_refuses(
         ) == ("accepted", "")
 
 
-def _openssl_on_path_verifies_an_empty_message() -> bool:
-    """Whether the ``openssl`` on PATH decides a fresh Ed25519 signature over
-    ``b""``, asked directly and independently of ``receipt.sign``: it must
-    accept the signature and refuse a zeroed one."""
+def _pkeyutl_on_path_verifies_an_empty_message() -> bool:
+    """Whether ``pkeyutl`` of the ``openssl`` on PATH decides a fresh Ed25519
+    signature over ``b""``, asked directly and independently of
+    ``receipt.sign``: it must accept the signature and refuse a zeroed one."""
 
     private_key = Ed25519PrivateKey.generate()
     public_pem = private_key.public_key().public_bytes(
@@ -2531,10 +2532,10 @@ def _openssl_on_path_verifies_an_empty_message() -> bool:
         return verifies(private_key.sign(b"")) and not verifies(bytes(64))
 
 
-def test_forced_openssl_path_decides_the_empty_message_where_openssl_can(
+def test_forced_openssl_path_decides_the_empty_message_where_pkeyutl_can(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """0.6.2 review, L7 finding 6, and review of #98.
+    """0.6.2 review, L7 finding 6, and reviews of #98.
 
     0.6.1 handed the empty message to ``pkeyutl -rawin``. OpenSSL 3.6 cannot
     take zero bytes there and fails whatever the signature, so a valid
@@ -2542,14 +2543,17 @@ def test_forced_openssl_path_decides_the_empty_message_where_openssl_can(
     signature for the tool; OpenSSL 4.1 decides it. A refusal on every
     OpenSSL refused, on 4.1, a valid signature 0.6.1 and the cryptography
     path accept. The fallback now verifies the empty message wherever the
-    OpenSSL on PATH decides one, agreeing with the cryptography path, and
-    elsewhere refuses it with the reason that is true. Which case applies is
-    asked of that OpenSSL directly, not of ``receipt.sign``.
+    ``pkeyutl`` on PATH decides one, agreeing with the cryptography path,
+    and elsewhere refuses it with the reason that is true, which names
+    ``pkeyutl``. Which case applies is asked of that ``pkeyutl`` directly,
+    not of ``receipt.sign``. Like the other forced-fallback tests in this
+    file, this one needs an ``openssl`` that reads Ed25519 keys, which
+    LibreSSL 3.3.6 does not; the scripted test below runs without one.
     """
 
     if shutil.which("openssl") is None:
         pytest.skip("openssl is not installed")
-    capable = _openssl_on_path_verifies_an_empty_message()
+    capable = _pkeyutl_on_path_verifies_an_empty_message()
     private_key_pem, public_key_pem = generate_signing_keypair()
     _, other_public_key_pem = generate_signing_keypair()
     signature = sign_payload(private_key_pem, b"", domain=b"")
@@ -2567,8 +2571,8 @@ def test_forced_openssl_path_decides_the_empty_message_where_openssl_can(
     monkeypatch.setattr(sign_module, "CRYPTOGRAPHY_AVAILABLE", False)
     reason = (
         "producer Ed25519 signature over an empty message for artifact.sig "
-        "cannot be verified without the cryptography package: this OpenSSL "
-        "does not verify a signature over the empty message"
+        "cannot be verified without the cryptography package: this OpenSSL's "
+        "pkeyutl does not verify a signature over the empty message"
     )
     for case in cases:
         outcome = _outcome(lambda case=case: _verify(b"", case[1], case[0], pin=None))
@@ -2589,14 +2593,25 @@ def test_forced_openssl_path_decides_the_empty_message_where_openssl_can(
 def test_the_empty_message_check_trusts_only_an_openssl_that_decides_the_vector(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    """The check passes only when OpenSSL accepts RFC 8032's empty-message
-    signature and refuses it with one bit flipped: an OpenSSL that fails
-    both cannot verify the empty message, and one that accepts both does
-    not check it."""
+    """The check passes only when ``pkeyutl`` accepts RFC 8032's
+    empty-message signature and refuses it with one bit flipped: a
+    ``pkeyutl`` that fails both cannot verify the empty message, and one
+    that accepts both does not check it. The check asks the command the
+    fallback verifies with, ``pkeyutl -verify -rawin`` over an empty file,
+    and the signature it expects refused is the vector's with the lowest
+    bit of its last byte flipped. A refused all-zero signature would show
+    less: a ``pkeyutl`` that ignores that bit refuses zeros too."""
+
+    presented: list[bytes] = []
 
     def run_with(accepts: Callable[[bytes], bool]) -> bool:
         def fake(arguments: list[str], **_: object) -> bytes:
+            assert arguments[:2] == ["pkeyutl", "-verify"]
+            assert "-rawin" in arguments
+            message = pathlib.Path(arguments[arguments.index("-in") + 1])
+            assert message.read_bytes() == b""
             signature = pathlib.Path(arguments[arguments.index("-sigfile") + 1]).read_bytes()
+            presented.append(signature)
             if not accepts(signature):
                 raise SignError("refused")
             return b""
@@ -2604,34 +2619,39 @@ def test_the_empty_message_check_trusts_only_an_openssl_that_decides_the_vector(
         monkeypatch.setattr(sign_module, "_producer_openssl_binary", fake)
         directory = tmp_path / str(len(list(tmp_path.iterdir())))
         directory.mkdir()
-        return sign_module._openssl_decides_the_empty_message(directory, {})
+        return sign_module._pkeyutl_decides_the_empty_message(directory, {})
 
     vector = sign_module._EMPTY_MESSAGE_VECTOR_SIGNATURE
+    flipped = vector[:63] + bytes([vector[63] ^ 1])
     assert run_with(lambda signature: signature == vector) is True
+    assert sorted(presented) == sorted([vector, flipped])
     assert run_with(lambda signature: True) is False
     assert run_with(lambda signature: False) is False
     assert run_with(lambda signature: signature != vector) is False
+    # A pkeyutl that ignores the last bit of S accepts both, so it fails.
+    assert run_with(lambda signature: signature[:63] == vector[:63]) is False
+    assert set(presented) == {vector, flipped}
 
 
 def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_and_only_where_it_decides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both branches and their place, on any OpenSSL.
+    """Both branches and their place, on any host, with no OpenSSL run.
 
-    The test above runs whichever branch the OpenSSL on PATH selects, and
-    OpenSSL 3.5 and 3.6 select the refusal, so on those hosts nothing ran
-    the branch that verifies (review of #98). Here the capability answer is
-    scripted, and ``pkeyutl`` is a stand-in that accepts only the true
-    signature. Asked yes, the fallback hands the empty message to
-    ``pkeyutl`` as it does any payload: the true signature verifies and a
-    zeroed one fails as a signature. Asked no, it refuses with the reason
-    that is true, and ``pkeyutl`` never runs. It asks only after the
-    key-type and pin checks, whose refusals stay first and stay as they
-    were.
+    The test above runs whichever branch the ``pkeyutl`` on PATH selects.
+    OpenSSL 3.6.4 selects the refusal, so on that host nothing ran the
+    branch that verifies, and nobody has observed which branch CI's OpenSSL
+    3.5 and 3.0 select (reviews of #98). Here the capability answer is
+    scripted, and stand-ins replace both OpenSSL commands the fallback
+    runs: ``pkey`` returns the DER inside the key's PEM armor, and
+    ``pkeyutl`` accepts only the true signature. Asked yes, the fallback
+    hands the empty message to ``pkeyutl`` as it does any payload: the true
+    signature verifies and a zeroed one fails as a signature. Asked no, it
+    refuses with the reason that is true, and ``pkeyutl`` never runs. It
+    asks only after the key-type and pin checks, whose refusals stay first
+    and stay as they were.
     """
 
-    if shutil.which("openssl") is None:
-        pytest.skip("openssl is not installed")
     private_key_pem, public_key_pem = generate_signing_keypair()
     _, other_public_key_pem = generate_signing_keypair()
     signature = sign_payload(private_key_pem, b"", domain=b"")
@@ -2644,13 +2664,22 @@ def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_an
         )
     )
     monkeypatch.setattr(sign_module, "CRYPTOGRAPHY_AVAILABLE", False)
-    real_binary = sign_module._producer_openssl_binary
     handed: list[bytes] = []
     asked: list[bool] = []
 
     def binary(arguments: list[str], **kwargs: object) -> bytes:
-        if arguments[0] != "pkeyutl":
-            return real_binary(arguments, **kwargs)  # type: ignore[arg-type]
+        if arguments[0] == "pkey":
+            assert arguments[1:4] == ["-pubin", "-inform", "PEM"]
+            assert arguments[-2:] == ["-outform", "DER"]
+            armored = pathlib.Path(arguments[arguments.index("-in") + 1]).read_bytes()
+            return base64.b64decode(
+                b"".join(
+                    line
+                    for line in armored.splitlines()
+                    if not line.startswith(b"-----")
+                )
+            )
+        assert arguments[0] == "pkeyutl", arguments
         handed.append(
             pathlib.Path(arguments[arguments.index("-in") + 1]).read_bytes()
         )
@@ -2670,7 +2699,7 @@ def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_an
 
     monkeypatch.setattr(sign_module, "_producer_openssl_binary", binary)
     monkeypatch.setattr(
-        sign_module, "_openssl_decides_the_empty_message", answering(True)
+        sign_module, "_pkeyutl_decides_the_empty_message", answering(True)
     )
     assert _outcome(lambda: _verify(b"", signature, public_key_pem, pin=None)) == (
         "accepted",
@@ -2686,13 +2715,13 @@ def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_an
     handed.clear()
     asked.clear()
     monkeypatch.setattr(
-        sign_module, "_openssl_decides_the_empty_message", answering(False)
+        sign_module, "_pkeyutl_decides_the_empty_message", answering(False)
     )
     assert _outcome(lambda: _verify(b"", signature, public_key_pem, pin=None)) == (
         "refused",
         "producer Ed25519 signature over an empty message for artifact.sig "
-        "cannot be verified without the cryptography package: this OpenSSL "
-        "does not verify a signature over the empty message",
+        "cannot be verified without the cryptography package: this OpenSSL's "
+        "pkeyutl does not verify a signature over the empty message",
     )
     assert handed == []
     assert asked == [False]

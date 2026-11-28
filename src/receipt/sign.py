@@ -63,9 +63,9 @@ _ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 _PEM_LABEL = re.compile(rb"-----BEGIN ([^\r\n-]+)-----")
 
 #: RFC 8032, section 7.1, TEST 1: an Ed25519 public key and its signature over
-#: the empty message. The OpenSSL fallback asks the installed OpenSSL to decide
-#: this signature, and the same signature with one bit of S flipped, before it
-#: trusts that OpenSSL with an empty message.
+#: the empty message. The OpenSSL fallback asks the installed OpenSSL's
+#: ``pkeyutl`` to decide this signature, and the same signature with one bit of
+#: S flipped, before it trusts that ``pkeyutl`` with an empty message.
 _EMPTY_MESSAGE_VECTOR_PUBLIC_KEY = bytes.fromhex(
     "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
 )
@@ -220,23 +220,28 @@ def _verify_producer_signature_with_openssl(
                     f"{computed_spki_sha256}"
                 )
 
-        if not payload and not _openssl_decides_the_empty_message(
+        if not payload and not _pkeyutl_decides_the_empty_message(
             temporary, environment
         ):
             # Whether ``pkeyutl -verify -rawin`` can decide a signature over
-            # the empty message depends on the OpenSSL. OpenSSL 3.6 cannot
-            # allocate its zero-byte one-shot buffer and fails whatever the
-            # signature; OpenSSL 4.1 decides it. 0.6.1 reported the failure
+            # the empty message depends on the OpenSSL. On OpenSSL 3.6 it
+            # cannot allocate its zero-byte one-shot buffer and fails whatever
+            # the signature; on OpenSSL 4.1 it decides. 0.6.1 reported the failure
             # as "signature verification failed", blaming the signature for
             # the tool (0.6.2 review, L7 finding 6), and a refusal on every
             # OpenSSL then refused, on 4.1, a valid signature 0.6.1 had
-            # accepted (review of #98). So an OpenSSL that decides RFC 8032's
-            # empty-message vector verifies the empty message like any other,
-            # and any other refuses it with the reason that is true.
+            # accepted (review of #98). So where ``pkeyutl`` decides RFC
+            # 8032's empty-message vector, the fallback verifies the empty
+            # message like any other, and elsewhere it refuses with the
+            # reason that is true. That reason names ``pkeyutl``, the one
+            # command this fallback verifies with: OpenSSL 3.6.4's ``dgst
+            # -verify`` decides the same vector that its ``pkeyutl`` cannot
+            # (independent review of #98).
             raise SignError(
                 f"producer Ed25519 signature over an empty message for {label} "
                 "cannot be verified without the cryptography package: this "
-                "OpenSSL does not verify a signature over the empty message"
+                "OpenSSL's pkeyutl does not verify a signature over the empty "
+                "message"
             )
         command = [
             "pkeyutl",
@@ -262,13 +267,14 @@ def _verify_producer_signature_with_openssl(
             ) from exc
 
 
-def _openssl_decides_the_empty_message(
+def _pkeyutl_decides_the_empty_message(
     temporary: pathlib.Path, environment: dict[str, str]
 ) -> bool:
-    """Whether this OpenSSL decides an Ed25519 signature over ``b""``.
+    """Whether this OpenSSL's ``pkeyutl -verify -rawin``, the command the
+    fallback verifies with, decides an Ed25519 signature over ``b""``.
 
     It must accept RFC 8032's empty-message vector and refuse the same
-    vector with one bit of S flipped. An OpenSSL that fails both cannot
+    vector with one bit of S flipped. A ``pkeyutl`` that fails both cannot
     verify the empty message; one that accepts both does not check it.
     """
 
