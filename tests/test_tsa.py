@@ -9344,10 +9344,10 @@ def test_path_fold_joins_spellings_one_directory_entry_holds(
 
 
 def test_path_fold_keeps_the_0_6_1_joins_of_each_code_point() -> None:
-    """Each code point outside the surrogates still shares a key with every
-    case and normalisation variant of itself that the 0.6.1 key,
-    ``casefold(NFC(x))``, joined it with. Longer sequences can split, as
-    ``test_path_fold_splits_a_pair_the_old_key_joined`` shows."""
+    """For each code point outside the surrogates, its uppercase, lowercase,
+    casefolded, titlecase, NFD and NFC forms still share its key wherever the
+    0.6.1 key, ``casefold(NFC(x))``, joined them. Longer sequences can split,
+    as ``test_path_fold_splits_a_pair_the_old_key_joined`` shows."""
 
     def old(part: str) -> str:
         return unicodedata.normalize("NFC", part).casefold()
