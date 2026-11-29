@@ -26,7 +26,7 @@ import stat
 import subprocess
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
 import pytest
@@ -9343,11 +9343,11 @@ def test_path_fold_joins_spellings_one_directory_entry_holds(
     )
 
 
-def test_path_fold_joins_everything_the_0_6_1_key_joined() -> None:
-    """The fold only ever widens: every pair of spellings the 0.6.1 key,
-    ``casefold(NFC(x))``, joined is still joined. Exhaustive over every code
-    point outside the surrogates, against its case and normalisation
-    variants."""
+def test_path_fold_keeps_the_0_6_1_joins_of_each_code_point() -> None:
+    """For each code point outside the surrogates, its uppercase, lowercase,
+    casefolded, titlecase, NFD and NFC forms still share its key wherever the
+    0.6.1 key, ``casefold(NFC(x))``, joined them. Longer sequences can split,
+    as ``test_path_fold_splits_a_pair_the_old_key_joined`` shows."""
 
     def old(part: str) -> str:
         return unicodedata.normalize("NFC", part).casefold()
@@ -9371,6 +9371,23 @@ def test_path_fold_joins_everything_the_0_6_1_key_joined() -> None:
             ) != tsa_module._path_fold(pathlib.PurePosixPath(character)):
                 split.append((code_point, variant))
     assert split == []
+
+
+def test_path_fold_splits_a_pair_the_old_key_joined() -> None:
+    """U+1FB3 U+0323 and U+03B1 U+03B9 U+0323 shared the key 0.6.1 and 0.6.2
+    used, ``casefold(NFC(x))``, and a case-insensitive APFS volume stores
+    them as two directory entries. The canonical caseless key gives them
+    different keys."""
+
+    first, second = "\u1fb3\u0323", "\u03b1\u03b9\u0323"
+
+    def old(part: str) -> str:
+        return unicodedata.normalize("NFC", part).casefold()
+
+    assert old(first) == old(second)
+    assert tsa_module._path_fold(pathlib.PurePosixPath(first)) != (
+        tsa_module._path_fold(pathlib.PurePosixPath(second))
+    )
 
 
 # --- 0.6.2 review, L2 finding 7: the caller's clock must name its instant
@@ -9405,7 +9422,7 @@ def test_a_naive_verification_time_is_refused_in_every_time_zone(
         time.tzset()
     assert str(caught.value) == (
         "verification time must be a timezone-aware datetime: "
-        "datetime.datetime(2026, 9, 27, 12, 30)"
+        "2026-09-27T12:30:00 has no UTC offset"
     )
 
 
@@ -9555,3 +9572,790 @@ def test_a_gen_time_outside_the_utc_range_is_refused() -> None:
             max_future_seconds=0,
             max_token_lead_seconds=300,
         )
+
+
+# --- delta review of #83, findings 5, 7 and 10: one reading of the offset
+
+
+class _ScriptedZone(tzinfo):
+    """A tzinfo whose ``utcoffset`` gives ``answers`` in turn, then the last
+    one ever after; ``calls`` counts how often it was asked."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = answers
+        self.calls = 0
+
+    def utcoffset(self, dt: datetime | None) -> Any:
+        answer = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        return answer
+
+    def dst(self, dt: datetime | None) -> None:
+        return None
+
+    def tzname(self, dt: datetime | None) -> str:
+        return "scripted"
+
+    def __repr__(self) -> str:
+        return f"_ScriptedZone{self.answers!r}"
+
+
+@pytest.mark.parametrize("field", ["now", "gen_time"])
+@pytest.mark.parametrize(
+    "answer",
+    [timedelta(hours=24), -timedelta(hours=24), 3600, "+01:00"],
+    ids=["plus-one-day", "minus-one-day", "int", "str"],
+)
+def test_an_offset_datetime_rejects_is_refused_by_name(field: str, answer: Any) -> None:
+    """A tzinfo answering an offset ``datetime`` itself rejects -- a day or
+    more, or not a ``timedelta`` -- raised ``ValueError`` or ``TypeError``
+    out of ``validate_token_time`` (delta review of #83, finding 7)."""
+
+    valid = datetime(2026, 9, 27, 12, tzinfo=UTC)
+    value = datetime(2026, 9, 27, 12, tzinfo=_ScriptedZone(answer))
+    arguments = {"now": valid, "gen_time": valid, field: value}
+    label = "verification time" if field == "now" else "RFC 3161 genTime"
+    with pytest.raises(TsaError) as caught:
+        validate_token_time(
+            {"recordedAt": "2026-09-27T11:59:00Z"},
+            **arguments,
+            max_future_seconds=0,
+            max_token_lead_seconds=300,
+        )
+    assert str(caught.value) == f"{label} has no valid UTC offset: 2026-09-27T12:00:00"
+
+
+@pytest.mark.parametrize("zone", ["UTC", "America/Los_Angeles", "Asia/Tokyo"])
+def test_a_tzinfo_that_changes_its_answer_is_read_once_in_every_time_zone(
+    monkeypatch: pytest.MonkeyPatch, zone: str
+) -> None:
+    """The aware check asked the tzinfo for its offset and ``astimezone``
+    asked again, reading a ``None`` from the second call as the process's
+    local time. A clock answering +01:00 and then ``None`` therefore had
+    12:30 read in the process's time zone: the token below was accepted
+    under ``TZ=UTC`` and refused as postdating 03:30 under ``TZ=Asia/Tokyo``.
+    One reading now decides the instant in every zone."""
+
+    import time
+
+    clock = _ScriptedZone(timedelta(hours=1), None)
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        with pytest.raises(TsaError) as caught:
+            validate_token_time(
+                {"recordedAt": "2026-09-27T11:00:00Z"},
+                datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+                now=datetime(2026, 9, 27, 12, 30, tzinfo=clock),
+                max_future_seconds=0,
+                max_token_lead_seconds=300,
+            )
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert str(caught.value) == (
+        "RFC 3161 genTime 2026-09-27T12:00:00Z postdates verification time "
+        "2026-09-27T11:30:00Z"
+    )
+    assert clock.calls == 1
+
+
+_UNUSABLE_AWARE_NOWS = [
+    datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14))),
+    datetime(2026, 9, 27, 12, tzinfo=_ScriptedZone(timedelta(hours=24))),
+]
+_UNUSABLE_AWARE_NOW_IDS = ["year-0", "offset-of-a-day"]
+
+
+@pytest.mark.parametrize(
+    "now", [_NAIVE_NOW, *_UNUSABLE_AWARE_NOWS], ids=["naive", *_UNUSABLE_AWARE_NOW_IDS]
+)
+def test_a_witness_with_no_token_refuses_an_unusable_verification_time(
+    tmp_path: pathlib.Path, local_anchors: tuple[LocalAnchor, ...], now: datetime
+) -> None:
+    """0.6.1 returned this witness's ``unavailable`` evidence whatever
+    ``now`` was, since no token's time was checked. The time is now checked
+    before the witness is read, so an unusable clock refuses whether or not
+    a token was produced (delta review of #83, finding 5)."""
+
+    tree = build_witness_tree(tmp_path, local_anchors[:1], available=False)
+    assert verify_tree(tree).status == "unavailable"
+    assert verify_tree(tree, now=datetime.now(UTC)).status == "unavailable"
+    with pytest.raises(TsaError, match="^verification time "):
+        verify_tree(tree, now=now)
+    with pytest.raises(TsaError, match="^verification time "):
+        verify_step(tree.record, spec=tree.spec, records=tree.records, now=now)
+
+
+@pytest.mark.parametrize("now", _UNUSABLE_AWARE_NOWS, ids=_UNUSABLE_AWARE_NOW_IDS)
+def test_every_public_witness_entry_refuses_an_unusable_aware_verification_time(
+    tmp_path: pathlib.Path, local_anchors: tuple[LocalAnchor, ...], now: datetime
+) -> None:
+    """The out-of-range test above reaches ``validate_token_time`` and
+    ``verify_witness``; this one holds ``verify_witness_step`` and
+    ``verify_timestamp_token`` to the same refusals (delta review of #83,
+    finding 10)."""
+
+    tree = build_witness_tree(tmp_path, local_anchors[:1])
+    anchor = local_anchors[0]
+    message = (
+        "^verification time (is outside the representable UTC range|"
+        "has no valid UTC offset): "
+    )
+    with pytest.raises(TsaError, match=message):
+        verify_tree(tree, now=now)
+    with pytest.raises(TsaError, match=message):
+        verify_step(tree.record, spec=tree.spec, records=tree.records, now=now)
+    with pytest.raises(TsaError, match=message):
+        verify_timestamp_token(
+            tree.record,
+            claim_against(tree, tree.reference, anchor, tree.tokens[anchor.anchor_id]),
+            tree.reference,
+            spec=tree.spec,
+            records=tree.records,
+            now=now,
+        )
+
+
+def test_every_public_witness_entry_asks_the_callers_clock_once(
+    tmp_path: pathlib.Path, local_anchors: tuple[LocalAnchor, ...]
+) -> None:
+    """The entry points checked ``now`` and ``validate_token_time`` read it
+    again, so a clock answering +01:00 and then ``None`` passed the check
+    and was refused as naive by the second reading. Each entry now passes
+    on the UTC instant it checked, and the caller's tzinfo is asked once."""
+
+    tree = build_witness_tree(tmp_path, local_anchors[:1])
+    anchor = local_anchors[0]
+    wall = (datetime.now(UTC) + timedelta(days=1)).replace(tzinfo=None)
+    entries: dict[str, Callable[[datetime], bool]] = {
+        "verify_witness": lambda now: verify_tree(tree, now=now).status == "available",
+        "verify_witness_step": lambda now: verify_step(
+            tree.record, spec=tree.spec, records=tree.records, now=now
+        ).status
+        == "available",
+        "verify_timestamp_token": lambda now: isinstance(
+            verify_timestamp_token(
+                tree.record,
+                claim_against(tree, tree.reference, anchor, tree.tokens[anchor.anchor_id]),
+                tree.reference,
+                spec=tree.spec,
+                records=tree.records,
+                now=now,
+            ),
+            TokenEvidence,
+        ),
+    }
+    asked = {}
+    for name, entry in entries.items():
+        clock = _ScriptedZone(timedelta(hours=1), None)
+        assert entry(wall.replace(tzinfo=clock)), name
+        asked[name] = clock.calls
+    assert asked == dict.fromkeys(entries, 1)
+
+
+class _OffsetOverride(datetime):
+    """A ``datetime`` subclass whose own ``utcoffset`` answers ``answer``."""
+
+    answer: Any = None
+
+    def utcoffset(self) -> Any:
+        return type(self).answer
+
+
+class _YearOverride(datetime):
+    """A ``datetime`` subclass whose ``year`` attribute lies."""
+
+    @property
+    def year(self) -> int:  # type: ignore[override]
+        return 2000
+
+
+class _MethodOverride(datetime):
+    """A ``datetime`` subclass whose wall-time methods lie and whose
+    ``replace`` and ``astimezone`` fail."""
+
+    def date(self) -> Any:  # type: ignore[override]
+        return datetime(2000, 1, 1).date()
+
+    def time(self) -> Any:  # type: ignore[override]
+        return datetime(2000, 1, 1).time()
+
+    def timetz(self) -> Any:  # type: ignore[override]
+        return datetime(2000, 1, 1, tzinfo=UTC).timetz()
+
+    def replace(self, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
+        raise RuntimeError("replace is not available")
+
+    def astimezone(self, tz: Any = None) -> Any:  # type: ignore[override]
+        raise RuntimeError("astimezone is not available")
+
+
+@pytest.mark.parametrize("field", ["now", "gen_time"])
+@pytest.mark.parametrize(
+    "override",
+    [
+        type("IntOffset", (_OffsetOverride,), {"answer": 3600}),
+        type("FiveDays", (_OffsetOverride,), {"answer": timedelta(days=5)}),
+        type("OneHour", (_OffsetOverride,), {"answer": timedelta(hours=1)}),
+        _YearOverride,
+        _MethodOverride,
+    ],
+    ids=[
+        "utcoffset-int",
+        "utcoffset-five-days",
+        "utcoffset-one-hour",
+        "year",
+        "methods",
+    ],
+)
+def test_a_datetime_subclass_cannot_answer_for_its_tzinfo(
+    field: str, override: type[datetime]
+) -> None:
+    """``value.utcoffset()`` called a subclass's override and did not check
+    its answer: an ``int`` escaped as ``TypeError`` and five days moved the
+    instant. The offset and the wall time are now read through
+    ``datetime``'s own methods, as ``astimezone`` read the tzinfo, so each
+    of these decides exactly as the same plain UTC time, including one
+    whose ``date``, ``time`` and ``timetz`` lie and whose ``replace`` and
+    ``astimezone`` raise (reviews of #98). ``_utc_instant``'s docstring
+    says which of its guarantees about a subclass need the C implementation
+    of ``datetime`` that CPython ships."""
+
+    plain = {
+        "now": datetime(2026, 9, 27, 12, 30, tzinfo=UTC),
+        "gen_time": datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+    }
+    arguments = dict(plain)
+    arguments[field] = override.combine(
+        plain[field].date(), plain[field].timetz()
+    )
+
+    def decide(**times: datetime) -> str | None:
+        try:
+            validate_token_time(
+                {"recordedAt": "2026-09-27T11:59:00Z"},
+                times["gen_time"],
+                now=times["now"],
+                max_future_seconds=0,
+                max_token_lead_seconds=300,
+            )
+        except TsaError as exc:
+            return str(exc)
+        return None
+
+    assert decide(**plain) is None
+    assert decide(**arguments) is None
+
+
+class _ClaimsToBeADatetime:
+    """Not a ``datetime``, though ``isinstance`` takes its word that it is."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:
+        return datetime
+
+    def utcoffset(self) -> timedelta:
+        return timedelta(0)
+
+    def astimezone(self, tz: Any = None) -> datetime:
+        return datetime(2026, 9, 27, 12, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("field", ["now", "gen_time"])
+def test_an_object_that_claims_to_be_a_datetime_is_refused_as_not_one(
+    field: str,
+) -> None:
+    """``isinstance`` reads ``__class__``, which an object can define, so
+    one that claims to be a ``datetime`` passed the type check. 0.6.1 then
+    took what its ``astimezone`` returned as the verification time and
+    raised ``TypeError`` comparing it as a genTime, and this branch's
+    earlier commits raised ``AttributeError`` reading a ``datetime`` field
+    it lacks. The check now asks the object's type (review of #98)."""
+
+    pretender = _ClaimsToBeADatetime()
+    assert isinstance(pretender, datetime)
+    times: dict[str, Any] = {
+        "now": datetime(2026, 9, 27, 12, 30, tzinfo=UTC),
+        "gen_time": datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+    }
+    times[field] = pretender
+    label = "verification time" if field == "now" else "RFC 3161 genTime"
+    with pytest.raises(TsaError) as caught:
+        validate_token_time(
+            {"recordedAt": "2026-09-27T11:59:00Z"},
+            times["gen_time"],
+            now=times["now"],
+            max_future_seconds=0,
+            max_token_lead_seconds=300,
+        )
+    assert str(caught.value) == (
+        f"{label} must be a timezone-aware datetime: the value given is not a "
+        "datetime"
+    )
+
+
+class _ClaimsToBeTheCurrentTime(_ClaimsToBeADatetime):
+    """Claims through ``__class__`` to be a ``datetime``, and gives the
+    current time when asked for it in a zone."""
+
+    def astimezone(self, tz: Any = None) -> datetime:
+        return datetime.now(UTC).astimezone(tz)
+
+
+class _HasAnAstimezone:
+    """Not a ``datetime`` and doesn't claim to be one, but answers
+    ``astimezone`` with the current time, as an ``arrow.Arrow`` does."""
+
+    def astimezone(self, tz: Any = None) -> datetime:
+        return datetime.now(UTC).astimezone(tz)
+
+
+_NOT_A_DATETIME = [0, "", False, [], 5, "x", _HasAnAstimezone(), _ClaimsToBeTheCurrentTime()]
+_NOT_A_DATETIME_IDS = [
+    "zero", "empty-string", "false", "empty-list", "int", "string", "astimezone", "pretender"
+]
+
+
+@pytest.mark.parametrize("now", _NOT_A_DATETIME, ids=_NOT_A_DATETIME_IDS)
+def test_every_public_witness_entry_refuses_a_time_that_is_not_a_datetime(
+    tmp_path: pathlib.Path, local_anchors: tuple[LocalAnchor, ...], now: object
+) -> None:
+    """0.6.1's three entries passed ``now or datetime.now(UTC)`` on, so they
+    used the current time in place of a ``now`` Python treats as false,
+    and otherwise called ``now.astimezone`` and used what it returned; a
+    value with no such method raised ``AttributeError``. With a valid token,
+    the falsy, the ``astimezone`` and the pretender cases verified. Each
+    entry now refuses every one of them by name. ``verify_witness`` and
+    ``verify_witness_step`` also refuse them on a witness with no token to
+    check; ``verify_timestamp_token`` takes a token (reviews of #98)."""
+
+    message = (
+        "verification time must be a timezone-aware datetime: the value given is "
+        "not a datetime"
+    )
+    tree = build_witness_tree(tmp_path / "token", local_anchors[:1])
+    anchor = local_anchors[0]
+    with pytest.raises(TsaError) as caught:
+        verify_tree(tree, now=now)
+    assert str(caught.value) == message
+    with pytest.raises(TsaError) as caught:
+        verify_step(tree.record, spec=tree.spec, records=tree.records, now=now)
+    assert str(caught.value) == message
+    with pytest.raises(TsaError) as caught:
+        verify_timestamp_token(
+            tree.record,
+            claim_against(tree, tree.reference, anchor, tree.tokens[anchor.anchor_id]),
+            tree.reference,
+            spec=tree.spec,
+            records=tree.records,
+            now=now,  # type: ignore[arg-type]
+        )
+    assert str(caught.value) == message
+    unavailable = build_witness_tree(tmp_path / "none", local_anchors[:1], available=False)
+    with pytest.raises(TsaError) as caught:
+        verify_tree(unavailable, now=now)
+    assert str(caught.value) == message
+    with pytest.raises(TsaError) as caught:
+        verify_step(
+            unavailable.record,
+            spec=unavailable.spec,
+            records=unavailable.records,
+            now=now,
+        )
+    assert str(caught.value) == message
+    # The default is the control.
+    assert verify_tree(tree).status == "available"
+    assert verify_tree(unavailable).status == "unavailable"
+    assert (
+        verify_step(
+            unavailable.record, spec=unavailable.spec, records=unavailable.records
+        ).status
+        == "unavailable"
+    )
+
+
+class _Formatted(Exception):
+    """Raised when something formats a value these tests hand a verifier."""
+
+
+class _NeverFormatted:
+    """Mixin: every way of rendering the object raises ``_Formatted``."""
+
+    def __repr__(self) -> str:
+        raise _Formatted(f"repr of a {type(self).__name__}")
+
+    def __str__(self) -> str:
+        raise _Formatted(f"str of a {type(self).__name__}")
+
+    def __format__(self, spec: str) -> str:
+        raise _Formatted(f"format of a {type(self).__name__}")
+
+
+class _UnprintableValue(_NeverFormatted):
+    """Not a ``datetime``."""
+
+
+class _UnprintableDatetime(_NeverFormatted, datetime):
+    """A ``datetime`` whose own renderings all raise."""
+
+    def isoformat(self, *arguments: Any, **keywords: Any) -> str:
+        raise _Formatted("isoformat of an _UnprintableDatetime")
+
+    def strftime(self, *arguments: Any, **keywords: Any) -> str:
+        raise _Formatted("strftime of an _UnprintableDatetime")
+
+    def ctime(self) -> str:
+        raise _Formatted("ctime of an _UnprintableDatetime")
+
+
+class _UnprintableOffset(_NeverFormatted, timedelta):
+    """A ``timedelta`` whose renderings, arithmetic and comparisons raise."""
+
+    def _refuse(self, *arguments: Any) -> Any:
+        raise _Formatted("a method of an _UnprintableOffset")
+
+    __neg__ = __pos__ = __abs__ = __bool__ = total_seconds = _refuse
+    __add__ = __radd__ = __sub__ = __rsub__ = __mul__ = __rmul__ = _refuse
+    __lt__ = __le__ = __gt__ = __ge__ = __eq__ = __ne__ = _refuse  # type: ignore[assignment]
+    __hash__ = _refuse  # type: ignore[assignment]
+
+
+class _UnprintableZone(_NeverFormatted, tzinfo):
+    """A tzinfo that answers ``utcoffset`` and counts the calls. Its
+    renderings, ``tzname`` and ``dst`` raise."""
+
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+        self.calls = 0
+
+    def utcoffset(self, dt: datetime | None) -> Any:
+        self.calls += 1
+        return self.answer
+
+    def tzname(self, dt: datetime | None) -> str:
+        raise _Formatted("tzname of an _UnprintableZone")
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        raise _Formatted("dst of an _UnprintableZone")
+
+
+def _unprintable_times() -> list[tuple[str, Any, str]]:
+    """Times a verifier refuses, each built so that formatting the value,
+    its tzinfo or its offset raises, and what the refusal says of each."""
+
+    return [
+        ("huge-int", 10**5000, "must be a timezone-aware datetime: the value given is not a datetime"),
+        (
+            "object",
+            _UnprintableValue(),
+            "must be a timezone-aware datetime: the value given is not a datetime",
+        ),
+        (
+            "naive",
+            _UnprintableDatetime(2026, 9, 27, 12, 30),
+            "must be a timezone-aware datetime: 2026-09-27T12:30:00 has no UTC offset",
+        ),
+        (
+            "tzinfo-answers-none",
+            _UnprintableDatetime(2026, 9, 27, 12, 30, tzinfo=_UnprintableZone(None)),
+            "must be a timezone-aware datetime: 2026-09-27T12:30:00 has no UTC offset",
+        ),
+        (
+            "offset-of-a-day",
+            _UnprintableDatetime(
+                2026, 9, 27, 12, 30, tzinfo=_UnprintableZone(_UnprintableOffset(hours=24))
+            ),
+            "has no valid UTC offset: 2026-09-27T12:30:00",
+        ),
+        (
+            "year-0",
+            _UnprintableDatetime(
+                1, 1, 1, tzinfo=_UnprintableZone(_UnprintableOffset(hours=14))
+            ),
+            "is outside the representable UTC range: 0001-01-01T00:00:00+14:00",
+        ),
+        (
+            "year-10000",
+            _UnprintableDatetime(
+                9999, 12, 31, 23, 59, 59, 999999,
+                tzinfo=_UnprintableZone(_UnprintableOffset(minutes=-90, microseconds=-1)),
+            ),
+            "is outside the representable UTC range: "
+            "9999-12-31T23:59:59.999999-01:30:00.000001",
+        ),
+    ]
+
+
+_UNPRINTABLE_IDS = [case[0] for case in _unprintable_times()]
+
+
+def _asked_once(value: Any) -> bool:
+    """Whether the value's tzinfo, if it has one that counts, was asked for
+    its offset exactly once."""
+
+    zone = datetime.tzinfo.__get__(value) if issubclass(type(value), datetime) else None
+    return zone is None or zone.calls == 1
+
+
+@pytest.mark.parametrize("field", ["now", "gen_time"])
+@pytest.mark.parametrize("case", range(len(_UNPRINTABLE_IDS)), ids=_UNPRINTABLE_IDS)
+def test_a_refusal_never_formats_the_callers_time(field: str, case: int) -> None:
+    """A refusal used to interpolate ``repr`` of the time it refused. That
+    ran the caller's code on the refusal path: ``repr(10**5000)`` raised
+    ``ValueError`` out of ``validate_token_time``, a ``datetime`` subclass
+    whose ``__repr__`` is ``isoformat`` asked its tzinfo for the offset a
+    second time and raised ``ValueError``, and a tzinfo's ``__repr__`` could
+    print an offset other than the one that decided. The refusal now shows
+    only the wall time and the accepted offset that ``_utc_instant`` read,
+    so every rendering of the value, its tzinfo and its offset can raise and
+    the verifier still refuses by name, on one reading of the offset
+    (independent review of #98)."""
+
+    _, value, reason = _unprintable_times()[case]
+    valid = datetime(2026, 9, 27, 12, tzinfo=UTC)
+    arguments: dict[str, Any] = {"now": valid, "gen_time": valid, field: value}
+    label = "verification time" if field == "now" else "RFC 3161 genTime"
+    with pytest.raises(TsaError) as caught:
+        validate_token_time(
+            {"recordedAt": "2026-09-27T11:59:00Z"},
+            arguments["gen_time"],
+            now=arguments["now"],
+            max_future_seconds=0,
+            max_token_lead_seconds=300,
+        )
+    assert str(caught.value) == f"{label} {reason}"
+    assert _asked_once(value)
+
+
+def test_a_time_whose_offset_object_cannot_be_used_decides_as_its_instant() -> None:
+    """A tzinfo may answer with a ``timedelta`` subclass. ``datetime``
+    subtracts the answer, and ``timezone`` renders it, from its
+    ``timedelta`` fields, so the subclass's arithmetic, comparisons and
+    renderings never run, and the time decides as the instant its fields
+    name. ``_utc_instant`` relies on that; this test holds the C
+    implementation of ``datetime`` that CPython ships to it. The
+    pure-Python fallback negates the offset through its own ``__neg__``."""
+
+    zone = _UnprintableZone(_UnprintableOffset(hours=1))
+    now = _UnprintableDatetime(2026, 9, 27, 12, 30, tzinfo=zone)
+    instant = tsa_module._utc_instant(now, "verification time")
+    assert type(instant) is datetime
+    assert instant == datetime(2026, 9, 27, 11, 30, tzinfo=UTC)
+    assert zone.calls == 1
+    with pytest.raises(TsaError) as caught:
+        validate_token_time(
+            {"recordedAt": "2026-09-27T11:00:00Z"},
+            datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+            now=_UnprintableDatetime(
+                2026, 9, 27, 12, 30, tzinfo=_UnprintableZone(_UnprintableOffset(hours=1))
+            ),
+            max_future_seconds=0,
+            max_token_lead_seconds=300,
+        )
+    assert str(caught.value) == (
+        "RFC 3161 genTime 2026-09-27T12:00:00Z postdates verification time "
+        "2026-09-27T11:30:00Z"
+    )
+
+
+@pytest.mark.parametrize(
+    ("now", "gen_time", "recorded_at", "outcome"),
+    [
+        (
+            datetime(2026, 9, 27, 12, 30, tzinfo=UTC),
+            datetime(2026, 9, 27, 13, 0, tzinfo=timezone(timedelta(hours=1))),
+            "2026-09-27T11:59:00Z",
+            None,
+        ),
+        (
+            datetime(2026, 9, 27, 12, 30, tzinfo=UTC),
+            datetime(2026, 9, 27, 12, 0, tzinfo=timezone(timedelta(hours=-1))),
+            "2026-09-27T11:59:00Z",
+            "RFC 3161 genTime 2026-09-27T13:00:00Z postdates verification time "
+            "2026-09-27T12:30:00Z",
+        ),
+        (
+            datetime(2026, 9, 27, 11, 30, tzinfo=timezone(timedelta(hours=-1))),
+            datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+            "2026-09-27T11:59:00Z",
+            None,
+        ),
+        (
+            datetime(2026, 9, 27, 12, 30, tzinfo=timezone(timedelta(hours=1))),
+            datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+            "2026-09-27T11:59:00Z",
+            "RFC 3161 genTime 2026-09-27T12:00:00Z postdates verification time "
+            "2026-09-27T11:30:00Z",
+        ),
+        (
+            datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+            datetime(2026, 9, 27, 12, 30, tzinfo=timezone(timedelta(hours=1))),
+            "2026-09-27T11:59:00Z",
+            "RFC 3161 genTime 2026-09-27T11:30:00Z impossibly precedes "
+            "recordedAt=2026-09-27T11:59:00Z",
+        ),
+    ],
+    ids=[
+        "gen-time-east-accepted",
+        "gen-time-west-postdates",
+        "now-west-accepted",
+        "now-east-predates",
+        "gen-time-east-precedes-the-claim",
+    ],
+)
+def test_a_time_s_offset_moves_the_instant_validate_token_time_decides_on(
+    now: datetime, gen_time: datetime, recorded_at: str, outcome: str | None
+) -> None:
+    """Each verdict here is the one for the UTC instants written beside the
+    case, and each flips if ``validate_token_time`` reads a wall time as
+    UTC. A genTime of 13:00 at +01:00 is 12:00Z, which a verification time
+    of 12:30Z accepts; read as 13:00Z it postdates it. The one-reading
+    property compares two calls of the conversion under test, so a
+    conversion that dropped an offset on both sides passed it (independent
+    review of #98)."""
+
+    def decide() -> str | None:
+        try:
+            validate_token_time(
+                {"recordedAt": recorded_at},
+                gen_time,
+                now=now,
+                max_future_seconds=0,
+                max_token_lead_seconds=0,
+            )
+        except TsaError as exc:
+            return str(exc)
+        return None
+
+    assert decide() == outcome
+
+
+@pytest.mark.parametrize(
+    ("recorded_at", "future", "outcome"),
+    [
+        ("2026-09-27T11:00:00Z", 0, None),
+        (
+            "2026-09-27T11:30:00Z",
+            3600,
+            "RFC 3161 genTime 2026-09-27T11:00:00Z impossibly precedes "
+            "recordedAt=2026-09-27T11:30:00Z",
+        ),
+    ],
+    ids=["accepted", "precedes-the-claim"],
+)
+def test_one_object_given_as_both_times_is_read_once(
+    recorded_at: str, future: int, outcome: str | None
+) -> None:
+    """``validate_token_time`` read ``now`` and then ``gen_time``. Given
+    one object as both, it asked that object's tzinfo twice, so a tzinfo
+    answering +01:00 and then +00:00 put the one time at 11:00Z and at
+    12:00Z. The first case refused a token as postdating itself, and the
+    second accepted a token whose first reading precedes ``recordedAt``.
+    One object is one time: it is read once, and decides as it does with a
+    fixed +01:00 (independent review of #98)."""
+
+    def decide(zone: tzinfo) -> str | None:
+        instant = datetime(2026, 9, 27, 12, tzinfo=zone)
+        try:
+            validate_token_time(
+                {"recordedAt": recorded_at},
+                instant,
+                now=instant,
+                max_future_seconds=future,
+                max_token_lead_seconds=0,
+            )
+        except TsaError as exc:
+            return str(exc)
+        return None
+
+    changing = _ScriptedZone(timedelta(hours=1), timedelta(0))
+    assert decide(changing) == outcome
+    assert changing.calls == 1
+    assert decide(timezone(timedelta(hours=1))) == outcome
+
+
+def test_every_public_witness_entry_refuses_without_formatting_the_callers_time(
+    tmp_path: pathlib.Path, local_anchors: tuple[LocalAnchor, ...]
+) -> None:
+    """``verify_witness``, ``verify_witness_step`` and
+    ``verify_timestamp_token`` refuse each unprintable time by the same
+    name ``validate_token_time`` gives it, with a token and, for the two
+    that can run without one, without."""
+
+    tree = build_witness_tree(tmp_path / "token", local_anchors[:1])
+    unavailable = build_witness_tree(tmp_path / "none", local_anchors[:1], available=False)
+    anchor = local_anchors[0]
+    claim = claim_against(tree, tree.reference, anchor, tree.tokens[anchor.anchor_id])
+
+    def calls(make: Any) -> list[Any]:
+        return [
+            lambda: verify_tree(tree, now=make()),
+            lambda: verify_step(tree.record, spec=tree.spec, records=tree.records, now=make()),
+            lambda: verify_timestamp_token(
+                tree.record,
+                claim,
+                tree.reference,
+                spec=tree.spec,
+                records=tree.records,
+                now=make(),
+            ),
+            lambda: verify_tree(unavailable, now=make()),
+            lambda: verify_step(
+                unavailable.record,
+                spec=unavailable.spec,
+                records=unavailable.records,
+                now=make(),
+            ),
+        ]
+
+    for index, (name, _, reason) in enumerate(_unprintable_times()):
+        made: list[Any] = []
+
+        def make(index: int = index) -> Any:
+            made.append(_unprintable_times()[index][1])
+            return made[-1]
+
+        for call in calls(make):
+            with pytest.raises(TsaError) as caught:
+                call()
+            assert str(caught.value) == f"verification time {reason}", name
+        assert len(made) == 5
+        assert all(_asked_once(value) for value in made), name
+
+
+@pytest.mark.parametrize(
+    ("raised", "refused"),
+    [(ValueError, True), (TypeError, True), (RuntimeError, False), (KeyError, False)],
+    ids=["ValueError", "TypeError", "RuntimeError", "KeyError"],
+)
+def test_a_tzinfo_s_own_exception_is_refused_only_where_datetime_s_would_be(
+    raised: type[Exception], refused: bool
+) -> None:
+    """Python cannot tell a tzinfo's own ``ValueError`` or ``TypeError`` from
+    the ones ``datetime`` raises for an offset it rejects, so both refuse by
+    name; any other exception is the caller's code failing and propagates,
+    as the docstring of ``_utc_instant`` says."""
+
+    class Raising(tzinfo):
+        def utcoffset(self, dt: datetime | None) -> timedelta:
+            raise raised("from the tzinfo")
+
+        def dst(self, dt: datetime | None) -> None:
+            return None
+
+    now = datetime(2026, 9, 27, 12, 30, tzinfo=Raising())
+    expected: type[BaseException] = TsaError if refused else raised
+    with pytest.raises(expected) as caught:
+        validate_token_time(
+            {"recordedAt": "2026-09-27T11:59:00Z"},
+            datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+            now=now,
+            max_future_seconds=0,
+            max_token_lead_seconds=300,
+        )
+    if refused:
+        assert str(caught.value) == (
+            "verification time has no valid UTC offset: 2026-09-27T12:30:00"
+        )
+        assert isinstance(caught.value.__cause__, raised)

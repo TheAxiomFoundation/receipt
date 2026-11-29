@@ -21,7 +21,8 @@ include corrected fractional instant text, refusal of genTimes with nonzero
 digits past the sixth fractional digit, and refusal of JSON nested more than
 128 deep, including JSON 0.6.1 accepted.
 The properties sample typed parser and time-check inputs: bytes, strings,
-dictionary payloads, aware datetimes and integer allowances. They do not
+dictionary payloads, aware datetimes, tzinfos whose answers change between
+calls or that `datetime` rejects, and integer allowances. They do not
 establish totality for arbitrary public helper arguments.
 
 - Revisions are resolved with Git's commit-graph disabled. The commit-graph
@@ -282,13 +283,55 @@ Claims corrected, with no change in behavior:
 
 New refusals, each of an input 0.6.1 accepted or crashed on:
 
-- `receipt.tsa`: a verification time without a UTC offset (`astimezone` read
-  it as local time, so the verdict followed the process's time zone), or one
-  whose UTC instant falls outside years 1 to 9999 (was `OverflowError`); a bare
-  record filename with no `records=` (was `IndexError`). The duplicate
+- `receipt.tsa`: a verification time that is not a `datetime`, one without
+  a UTC offset (`astimezone` read it as local time, so the verdict followed
+  the process's time zone), one whose UTC instant falls outside years 1 to
+  9999 (was `OverflowError`), or one whose `tzinfo` gives an offset
+  `datetime` rejects, a day or more or not a `timedelta` (was `ValueError`
+  or `TypeError`). For a time that is not a `datetime`, 0.6.1's
+  `verify_witness`, `verify_witness_step` and `verify_timestamp_token`
+  substituted the current time if Python treats it as false (`0`, `""`,
+  `False`, `[]`), and otherwise called its `astimezone` method and used
+  what that returned. So an `arrow.Arrow`, or an object that claims through
+  `__class__` to be a `datetime`, stood in for a verification time, and a
+  value with no such method raised `AttributeError`. On a witness with no
+  token to check, 0.6.1 returned its verdict for each of these times.
+  Called directly, `validate_token_time` refuses each of these times as
+  `now` and as the genTime. 0.6.1 called `now.astimezone` and used what it
+  returned. It compared the genTime with `>` and `<` as given, and called
+  the genTime's `astimezone` only to word a refusal. So a genTime that
+  compares with a `datetime`, such as an `arrow.Arrow`, passed when it
+  fell within both bounds, and 0.6.1 raised an interpreter exception
+  (`TypeError`, `OverflowError`, `ValueError` or `AttributeError` among
+  them) for a genTime it could not compare, or could not format when it
+  came to refuse it. A refusal shows no more of a time than the wall time
+  and UTC offset the check read: it never calls the value's own `repr`,
+  which can raise or ask the `tzinfo` again. Each check reads a time's UTC
+  offset at most once, so a `tzinfo` whose answer changes between calls cannot
+  make it read the time as the process's local time. A bare record
+  filename with no `records=` refuses (was `IndexError`). The duplicate
   token-path rule keys on Unicode's canonical caseless match, so eleven
-  spellings APFS stores as one entry are one path to it, as every spelling
-  the old key joined still is.
+  pairs of spellings APFS stores as one entry are one path to it. It no
+  longer joins some spellings 0.6.2's key joined that APFS stores as two
+  entries, such as U+1FB3 U+0323 and U+03B1 U+03B9 U+0323, so the rule no
+  longer refuses a witness that names both.
+- `receipt.release_chain`: the same verification times, passed as `now` to
+  `verify_receipt`, `verify_release_receipts` or `verify_release_chain`.
+  0.6.1 read a naive `now` as local time, so the same chain and the same
+  naive `now` verified under `TZ=UTC` and `TZ=America/Los_Angeles` and
+  failed as postdating the verifier time under `TZ=Asia/Tokyo`. An
+  out-of-range `now` raised `OverflowError`, and a rejected offset
+  `ValueError` or `TypeError`. For a `now` that is not a `datetime`, 0.6.1
+  substituted the current time if Python treats it as false (`0`, `""`,
+  `False`, `[]`), and otherwise called its `astimezone` method and used
+  what that returned. So a falsy `now`, or an `arrow.Arrow` set to the
+  current time, verified the chain, and a value with no such method raised
+  `AttributeError`.
+  Each entry reads `now` as `receipt.tsa` reads its
+  verification time, before it reads a file or runs OpenSSL, and names why
+  it refuses. With no release and `require_chain=False`, 0.6.1's
+  `verify_release_chain` returned a verdict with no releases whatever `now`
+  was; it now refuses an unusable `now` there too.
 - `receipt.snapshot`: in the ASCII-folded attribute reading, the attributes
   file is the entry whose name folds to `.gitattributes` (a case-insensitive
   checkout applies `.GITATTRIBUTES`), and two such entries in one directory
@@ -320,11 +363,10 @@ New refusals, each of an input 0.6.1 accepted or crashed on:
   lowercase hex characters; presented key ids must be `str`; without
   `cryptography`, the OpenSSL fallback refuses a key that is not an Ed25519
   PEM public key (a DER SPKI, a private key, a P-224 key), as the primary path
-  does, and refuses a signature over the empty message, which no OpenSSL
-  command it can rely on verifies, as that rather than as a failed signature;
-  `read_producer_public_key` reads only inside the anchor directory,
-  without following links; a bytes-subclass signature's refusal names its
-  type rather than its length.
+  does; `read_producer_public_key` reads only inside the anchor directory
+  and follows no link below it (the anchor directory itself may be a link,
+  as in 0.6.1); a bytes-subclass signature's refusal names its type rather
+  than its length.
 - `receipt._names`: a portable component is at most 255 bytes, and pinned
   suffixes must be exactly `str`.
 
@@ -339,6 +381,20 @@ Inputs that now verify, each refused in 0.6.1 for a reason that was not true:
   compiled without the loader's `__future__` flags and executed as a module
   registered in `sys.modules`. On Python 3.11 to 3.13 a spec's module-level
   annotations are therefore evaluated, as they are when the file runs.
+
+Without `cryptography`, the OpenSSL fallback verifies every signature with
+`openssl pkeyutl`, and verifies one over the empty message only where that
+`pkeyutl` decides one. After the key and pin checks, it runs `pkeyutl` on
+RFC 8032's empty-message test vector, and goes on to the caller's signature
+only if `pkeyutl` accepts the vector's signature and refuses it with one
+bit flipped. OpenSSL 4.1's `pkeyutl` passes, so a valid signature over the
+empty message verifies there, as in 0.6.1 and 0.6.2. OpenSSL 3.6's
+`pkeyutl` fails on every empty message, so 0.6.1 and 0.6.2 refused every
+such signature, valid or not, as a failed signature; the fallback now
+refuses it and names why: this OpenSSL's `pkeyutl` does not verify a
+signature over the empty message. OpenSSL 3.6.4's `dgst -verify` does
+decide the vector, and the fallback does not use it. With `cryptography`,
+a valid signature over the empty message verifies.
 
 `verify_commit` logs the certificate's `subjectAlternativeName` that gh
 enforced, even if the caller's `buildConfigURI` is also allowlisted, and
