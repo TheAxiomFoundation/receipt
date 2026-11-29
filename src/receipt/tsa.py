@@ -914,10 +914,11 @@ def _path_fold(path: Path) -> tuple[str, ...]:
     the key until 0.6.2, left eleven BMP pairs APFS resolves to one entry
     with different keys -- U+0390 against U+0399 U+0308 U+0301 among them --
     because casefolding a precomposed character can yield a sequence that is
-    not itself normalised (0.6.2 review, L2 finding 6).  The new key joins
-    every pair the old one joined, and those eleven besides.  A path is
-    folded component by component, so nothing a fold produces can be read as
-    a separator.
+    not itself normalised (0.6.2 review, L2 finding 6).  The new key does
+    not join every pair the old one joined: U+1FB3 U+0323 and U+03B1 U+03B9
+    U+0323 shared the old key and get different keys here, and APFS stores
+    them as two directory entries.  A path is folded component by component,
+    so nothing a fold produces can be read as a separator.
 
     Two distinct spellings with one key are one directory entry on a case- or
     normalisation-insensitive filesystem -- APFS and NTFS both, and HFS+

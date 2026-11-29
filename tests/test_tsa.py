@@ -9343,11 +9343,11 @@ def test_path_fold_joins_spellings_one_directory_entry_holds(
     )
 
 
-def test_path_fold_joins_everything_the_0_6_1_key_joined() -> None:
-    """The fold only ever widens: every pair of spellings the 0.6.1 key,
-    ``casefold(NFC(x))``, joined is still joined. Exhaustive over every code
-    point outside the surrogates, against its case and normalisation
-    variants."""
+def test_path_fold_keeps_the_0_6_1_joins_of_each_code_point() -> None:
+    """Each code point outside the surrogates still shares a key with every
+    case and normalisation variant of itself that the 0.6.1 key,
+    ``casefold(NFC(x))``, joined it with. Longer sequences can split, as
+    ``test_path_fold_splits_a_pair_the_old_key_joined`` shows."""
 
     def old(part: str) -> str:
         return unicodedata.normalize("NFC", part).casefold()
@@ -9371,6 +9371,23 @@ def test_path_fold_joins_everything_the_0_6_1_key_joined() -> None:
             ) != tsa_module._path_fold(pathlib.PurePosixPath(character)):
                 split.append((code_point, variant))
     assert split == []
+
+
+def test_path_fold_splits_a_pair_the_old_key_joined() -> None:
+    """U+1FB3 U+0323 and U+03B1 U+03B9 U+0323 shared the key 0.6.1 and 0.6.2
+    used, ``casefold(NFC(x))``, and a case-insensitive APFS volume stores
+    them as two directory entries. The canonical caseless key gives them
+    different keys."""
+
+    first, second = "\u1fb3\u0323", "\u03b1\u03b9\u0323"
+
+    def old(part: str) -> str:
+        return unicodedata.normalize("NFC", part).casefold()
+
+    assert old(first) == old(second)
+    assert tsa_module._path_fold(pathlib.PurePosixPath(first)) != (
+        tsa_module._path_fold(pathlib.PurePosixPath(second))
+    )
 
 
 # --- 0.6.2 review, L2 finding 7: the caller's clock must name its instant

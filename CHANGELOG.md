@@ -311,8 +311,10 @@ New refusals, each of an input 0.6.1 accepted or crashed on:
   make it read the time as the process's local time. A bare record
   filename with no `records=` refuses (was `IndexError`). The duplicate
   token-path rule keys on Unicode's canonical caseless match, so eleven
-  spellings APFS stores as one entry are one path to it, as every spelling
-  the old key joined still is.
+  pairs of spellings APFS stores as one entry are one path to it. It no
+  longer joins some spellings 0.6.2's key joined that APFS stores as two
+  entries, such as U+1FB3 U+0323 and U+03B1 U+03B9 U+0323, so the rule no
+  longer refuses a witness that names both.
 - `receipt.release_chain`: the same verification times, passed as `now` to
   `verify_receipt`, `verify_release_receipts` or `verify_release_chain`.
   0.6.1 read a naive `now` as local time, so the same chain and the same
