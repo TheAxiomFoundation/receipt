@@ -1615,18 +1615,23 @@ def _utc_instant(value: datetime, label: str) -> datetime:
     an object's word for its ``__class__`` (reviews of #98).
 
     A refusal shows the wall time, and the offset once ``datetime`` has
-    accepted it, as this function read them. It never formats the value, its
-    ``tzinfo`` or the offset object a ``tzinfo`` returned. ``repr`` and
-    ``str`` run the caller's code, which can raise anything
-    (``repr(10**5000)`` raises ``ValueError``), can ask the ``tzinfo`` for
-    its offset a second time, and can print an offset other than the one
-    this function decided on. With the C implementation of ``datetime``
-    that CPython ships, the offset's own methods never run either:
-    ``datetime`` subtracts it, and ``timezone`` and ``isoformat`` render it,
-    from its ``timedelta`` fields, whatever a subclass of ``timedelta``
-    overrides. The pure-Python fallback, which ``datetime`` loads when the
-    C module cannot be imported, negates the offset through its own
-    ``__neg__`` (independent reviews of #98).
+    accepted it, as this function read them. It never formats the value or
+    its ``tzinfo``: ``repr`` and ``str`` run the caller's code, which can
+    raise anything (``repr(10**5000)`` raises ``ValueError``), can ask the
+    ``tzinfo`` for its offset a second time, and can print an offset other
+    than the one this function decided on. The offset's own methods never
+    run either: ``datetime`` subtracts it, and ``timezone`` and
+    ``isoformat`` render it, from its ``timedelta`` fields, whatever a
+    subclass of ``timedelta`` overrides.
+
+    What this docstring says of a subclass, of ``datetime`` or of
+    ``timedelta``, holds with the C implementation of ``datetime`` that
+    CPython ships, which reads an object's stored fields. The pure-Python
+    fallback, which ``datetime`` loads when the C module cannot be imported,
+    reads a ``datetime``'s fields through attributes a subclass can override
+    (``hour`` and ``_year`` among them) and negates an offset through its
+    own ``__neg__``. There a subclass can change the wall time read here,
+    and an offset's methods run (independent reviews of #98).
     """
 
     if not issubclass(type(value), datetime):
@@ -1671,8 +1676,9 @@ def validate_token_time(
     ``OverflowError`` out of the verification; the difference form decides
     every such case, and decides every other case exactly as before.
 
-    Each time's UTC offset is read once. One object given as both ``now``
-    and ``gen_time`` is one time, so it gets one reading and both take that
+    Each time's UTC offset is read at most once: a refusal of ``now`` comes
+    before ``gen_time`` is read. One object given as both ``now`` and
+    ``gen_time`` is one time, so it gets one reading and both take that
     instant. Two readings let a tzinfo whose answer changes between calls
     place the one time at two instants: a token read at ``+01:00`` and then
     at ``+00:00`` postdated itself (independent review of #98).

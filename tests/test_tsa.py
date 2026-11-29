@@ -9801,7 +9801,10 @@ def test_a_datetime_subclass_cannot_answer_for_its_tzinfo(
     ``datetime``'s own methods, as ``astimezone`` read the tzinfo, so each
     of these decides exactly as the same plain UTC time, including one
     whose ``date``, ``time`` and ``timetz`` lie and whose ``replace`` and
-    ``astimezone`` raise (reviews of #98)."""
+    ``astimezone`` raise (reviews of #98). This holds with the C
+    implementation of ``datetime`` that CPython ships, which these tests
+    run on; ``_utc_instant``'s docstring says what the pure-Python fallback
+    does."""
 
     plain = {
         "now": datetime(2026, 9, 27, 12, 30, tzinfo=UTC),

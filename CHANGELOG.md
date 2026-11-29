@@ -307,7 +307,7 @@ New refusals, each of an input 0.6.1 accepted or crashed on:
   came to refuse it. A refusal shows no more of a time than the wall time
   and UTC offset the check read: it never calls the value's own `repr`,
   which can raise or ask the `tzinfo` again. Each check reads a time's UTC
-  offset once, so a `tzinfo` whose answer changes between calls cannot
+  offset at most once, so a `tzinfo` whose answer changes between calls cannot
   make it read the time as the process's local time. A bare record
   filename with no `records=` refuses (was `IndexError`). The duplicate
   token-path rule keys on Unicode's canonical caseless match, so eleven
