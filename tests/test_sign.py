@@ -2597,10 +2597,12 @@ def test_the_empty_message_check_trusts_only_an_openssl_that_decides_the_vector(
     empty-message signature and refuses it with one bit flipped: a
     ``pkeyutl`` that fails both cannot verify the empty message, and one
     that accepts both does not check it. The check asks the command the
-    fallback verifies with, ``pkeyutl -verify -rawin`` over an empty file,
-    and the signature it expects refused is the vector's with the lowest
-    bit of its last byte flipped. A refused all-zero signature would show
-    less: a ``pkeyutl`` that ignores that bit refuses zeros too."""
+    fallback verifies with, ``pkeyutl -verify -pubin -rawin`` over an empty
+    file, with RFC 8032's public key as a PEM that ``cryptography`` reads
+    as that Ed25519 key. The signature it expects refused is the vector's
+    with the lowest bit of its last byte flipped. A refused all-zero
+    signature would show less: a ``pkeyutl`` that ignores that bit refuses
+    zeros too."""
 
     presented: list[bytes] = []
 
@@ -2608,6 +2610,17 @@ def test_the_empty_message_check_trusts_only_an_openssl_that_decides_the_vector(
         def fake(arguments: list[str], **_: object) -> bytes:
             assert arguments[:2] == ["pkeyutl", "-verify"]
             assert "-rawin" in arguments
+            assert "-pubin" in arguments
+            key = serialization.load_pem_public_key(
+                pathlib.Path(arguments[arguments.index("-inkey") + 1]).read_bytes()
+            )
+            assert isinstance(key, Ed25519PublicKey)
+            assert (
+                key.public_bytes(
+                    serialization.Encoding.Raw, serialization.PublicFormat.Raw
+                )
+                == sign_module._EMPTY_MESSAGE_VECTOR_PUBLIC_KEY
+            )
             message = pathlib.Path(arguments[arguments.index("-in") + 1])
             assert message.read_bytes() == b""
             signature = pathlib.Path(arguments[arguments.index("-sigfile") + 1]).read_bytes()
@@ -2638,7 +2651,8 @@ def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_an
 ) -> None:
     """Both branches and their place, on any host, with no OpenSSL run.
 
-    The test above runs whichever branch the ``pkeyutl`` on PATH selects.
+    ``test_forced_openssl_path_decides_the_empty_message_where_pkeyutl_can``
+    runs whichever branch the ``pkeyutl`` on PATH selects.
     OpenSSL 3.6.4 selects the refusal, so on that host nothing ran the
     branch that verifies, and nobody has observed which branch CI's OpenSSL
     3.5 and 3.0 select (reviews of #98). Here the capability answer is
