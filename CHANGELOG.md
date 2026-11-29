@@ -4,7 +4,7 @@ Every entry says what changed and what an auditor can conclude from it that
 they could not before. Refusals are named as refusals: a check added here is an
 input the package used to accept, or accept for the wrong reason.
 
-## 0.6.3 (unreleased)
+## 0.6.3
 
 Corrections to code shipped in 0.6.1 and 0.6.2: inputs accepted into a verdict
 that said more than was checked, wrongful refusals, interpreter exceptions,
