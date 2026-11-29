@@ -1615,23 +1615,28 @@ def _utc_instant(value: datetime, label: str) -> datetime:
     an object's word for its ``__class__`` (reviews of #98).
 
     A refusal shows the wall time, and the offset once ``datetime`` has
-    accepted it, as this function read them. It never formats the value or
-    its ``tzinfo``: ``repr`` and ``str`` run the caller's code, which can
-    raise anything (``repr(10**5000)`` raises ``ValueError``), can ask the
-    ``tzinfo`` for its offset a second time, and can print an offset other
-    than the one this function decided on. The offset's own methods never
-    run either: ``datetime`` subtracts it, and ``timezone`` and
-    ``isoformat`` render it, from its ``timedelta`` fields, whatever a
-    subclass of ``timedelta`` overrides.
+    accepted it, as this function read them. This function itself never
+    passes the value, its ``tzinfo`` or an offset to ``repr``, ``str`` or a
+    format string: those run the caller's code, which can raise anything
+    (``repr(10**5000)`` raises ``ValueError``), can ask the ``tzinfo`` for
+    its offset a second time, and can print an offset other than the one
+    this function decided on. The offset's own methods never run either:
+    ``datetime`` subtracts it, and ``timezone`` and ``isoformat`` render it,
+    from its ``timedelta`` fields, whatever a subclass of ``timedelta``
+    overrides.
 
     What this docstring says of a subclass, of ``datetime`` or of
-    ``timedelta``, holds with the C implementation of ``datetime`` that
-    CPython ships, which reads an object's stored fields. The pure-Python
-    fallback, which ``datetime`` loads when the C module cannot be imported,
-    reads a ``datetime``'s fields through attributes a subclass can override
-    (``hour`` and ``_year`` among them) and negates an offset through its
-    own ``__neg__``. There a subclass can change the wall time read here,
-    and an offset's methods run (independent reviews of #98).
+    ``timedelta``, and of what ``datetime`` does with an offset, holds with
+    the C implementation of ``datetime`` that CPython ships, which reads an
+    object's stored fields. The pure-Python fallback, which ``datetime``
+    loads when the C module cannot be imported, differs in at least three
+    ways. It reads a ``datetime``'s fields through attributes a subclass
+    can override (``hour`` and ``_year`` among them). It negates an offset
+    through its own ``__neg__``. And its offset check formats an offset it
+    rejects, or that offset's type, into the error it raises, which runs
+    that object's ``__str__``. There a subclass can change the wall time
+    read here, an offset's methods run, and a rejected offset is formatted
+    (independent reviews of #98).
     """
 
     if not issubclass(type(value), datetime):
