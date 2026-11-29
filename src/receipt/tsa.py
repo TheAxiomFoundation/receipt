@@ -1608,9 +1608,11 @@ def _utc_instant(value: datetime, label: str) -> datetime:
     The offset and the wall time are read through ``datetime``'s own
     methods, not the value's, so a subclass that overrides ``utcoffset``
     cannot skip the offset's validation and one that overrides ``year``,
-    ``date`` or another field cannot move the instant. The type check asks
-    ``type(value)``, because ``isinstance`` takes an object's word for its
-    ``__class__`` (reviews of #98).
+    ``date`` or another field cannot change the wall time read here. The
+    tzinfo still receives the value itself, so a tzinfo that computes its
+    offset from the value's attributes gets what a subclass reports for
+    them. The type check asks ``type(value)``, because ``isinstance`` takes
+    an object's word for its ``__class__`` (reviews of #98).
 
     A refusal shows the wall time, and the offset once ``datetime`` has
     accepted it, as this function read them. It never formats the value, its
@@ -1618,10 +1620,13 @@ def _utc_instant(value: datetime, label: str) -> datetime:
     ``str`` run the caller's code, which can raise anything
     (``repr(10**5000)`` raises ``ValueError``), can ask the ``tzinfo`` for
     its offset a second time, and can print an offset other than the one
-    this function decided on. The offset's own methods never run either:
+    this function decided on. With the C implementation of ``datetime``
+    that CPython ships, the offset's own methods never run either:
     ``datetime`` subtracts it, and ``timezone`` and ``isoformat`` render it,
     from its ``timedelta`` fields, whatever a subclass of ``timedelta``
-    overrides (independent review of #98).
+    overrides. The pure-Python fallback, which ``datetime`` loads when the
+    C module cannot be imported, negates the offset through its own
+    ``__neg__`` (independent reviews of #98).
     """
 
     if not issubclass(type(value), datetime):
@@ -1665,10 +1670,19 @@ def validate_token_time(
     ``0001-01-01T00:00:00Z`` has no datetime to be, and raised
     ``OverflowError`` out of the verification; the difference form decides
     every such case, and decides every other case exactly as before.
+
+    Each time's UTC offset is read once. One object given as both ``now``
+    and ``gen_time`` is one time, so it gets one reading and both take that
+    instant. Two readings let a tzinfo whose answer changes between calls
+    place the one time at two instants: a token read at ``+01:00`` and then
+    at ``+00:00`` postdated itself (independent review of #98).
     """
 
     current = _utc_instant(now, "verification time")
-    gen_time = _utc_instant(gen_time, "RFC 3161 genTime")
+    if gen_time is now:
+        gen_time = current
+    else:
+        gen_time = _utc_instant(gen_time, "RFC 3161 genTime")
     if gen_time - current > _allowance(max_future_seconds):
         raise TsaError(
             f"RFC 3161 genTime {_format_utc(gen_time)} postdates verification "

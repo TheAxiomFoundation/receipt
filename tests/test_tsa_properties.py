@@ -412,7 +412,7 @@ walls = st.datetimes(
 
 @PROPERTY
 @given(
-    st.sampled_from(["now", "gen_time"]),
+    st.sampled_from(["now", "gen_time", "both"]),
     walls,
     st.lists(offset_answers, min_size=1, max_size=4),
     mid_range,
@@ -433,10 +433,20 @@ def test_validate_token_time_decides_on_one_reading_of_each_offset(
     that one answer: a ``None`` refuses as naive and an answer ``datetime``
     rejects refuses by name. Before, the aware check and ``astimezone`` each
     asked, a second ``None`` read the time as the process's local time, and
-    a rejected answer escaped as ``ValueError`` or ``TypeError``."""
+    a rejected answer escaped as ``ValueError`` or ``TypeError``.
+
+    ``both`` gives one object as ``now`` and as ``gen_time``: it is one
+    time, read once. The verdict must also match the one for the UTC
+    instant this test computes itself, the wall time less the first answer,
+    so a verifier that validated an offset and then dropped it fails here
+    (independent review of #98)."""
 
     def decide(value: datetime) -> str | None:
-        arguments = {"now": other, "gen_time": other, field: value}
+        arguments = {"now": other, "gen_time": other}
+        if field == "both":
+            arguments = {"now": value, "gen_time": value}
+        else:
+            arguments[field] = value
         try:
             tsa.validate_token_time(
                 {"recordedAt": other.isoformat()},
@@ -453,7 +463,7 @@ def test_validate_token_time_decides_on_one_reading_of_each_offset(
     actual = decide(value)
     assert zone.calls == 1
     assert zone.rendered == 0
-    label = "verification time" if field == "now" else "RFC 3161 genTime"
+    label = "RFC 3161 genTime" if field == "gen_time" else "verification time"
     first = answers[0]
     if first is None:
         assert actual == (
@@ -464,5 +474,13 @@ def test_validate_token_time_decides_on_one_reading_of_each_offset(
         assert actual == f"{label} has no valid UTC offset: {wall.isoformat()}"
     else:
         fixed = wall.replace(tzinfo=timezone(first))
-        expected = decide(fixed)
-        assert actual == expected
+        assert actual == decide(fixed)
+        try:
+            instant = wall.replace(tzinfo=UTC) - first
+        except OverflowError:
+            assert actual == (
+                f"{label} is outside the representable UTC range: "
+                f"{fixed.isoformat()}"
+            )
+        else:
+            assert actual == decide(instant)

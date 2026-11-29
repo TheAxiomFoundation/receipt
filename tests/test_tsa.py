@@ -10114,8 +10114,9 @@ def test_a_time_whose_offset_object_cannot_be_used_decides_as_its_instant() -> N
     subtracts the answer, and ``timezone`` renders it, from its
     ``timedelta`` fields, so the subclass's arithmetic, comparisons and
     renderings never run, and the time decides as the instant its fields
-    name. ``_utc_instant`` relies on that; this test holds the interpreter
-    to it."""
+    name. ``_utc_instant`` relies on that; this test holds the C
+    implementation of ``datetime`` that CPython ships to it. The
+    pure-Python fallback negates the offset through its own ``__neg__``."""
 
     zone = _UnprintableZone(_UnprintableOffset(hours=1))
     now = _UnprintableDatetime(2026, 9, 27, 12, 30, tzinfo=zone)
@@ -10137,6 +10138,122 @@ def test_a_time_whose_offset_object_cannot_be_used_decides_as_its_instant() -> N
         "RFC 3161 genTime 2026-09-27T12:00:00Z postdates verification time "
         "2026-09-27T11:30:00Z"
     )
+
+
+@pytest.mark.parametrize(
+    ("now", "gen_time", "recorded_at", "outcome"),
+    [
+        (
+            datetime(2026, 9, 27, 12, 30, tzinfo=UTC),
+            datetime(2026, 9, 27, 13, 0, tzinfo=timezone(timedelta(hours=1))),
+            "2026-09-27T11:59:00Z",
+            None,
+        ),
+        (
+            datetime(2026, 9, 27, 12, 30, tzinfo=UTC),
+            datetime(2026, 9, 27, 12, 0, tzinfo=timezone(timedelta(hours=-1))),
+            "2026-09-27T11:59:00Z",
+            "RFC 3161 genTime 2026-09-27T13:00:00Z postdates verification time "
+            "2026-09-27T12:30:00Z",
+        ),
+        (
+            datetime(2026, 9, 27, 11, 30, tzinfo=timezone(timedelta(hours=-1))),
+            datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+            "2026-09-27T11:59:00Z",
+            None,
+        ),
+        (
+            datetime(2026, 9, 27, 12, 30, tzinfo=timezone(timedelta(hours=1))),
+            datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+            "2026-09-27T11:59:00Z",
+            "RFC 3161 genTime 2026-09-27T12:00:00Z postdates verification time "
+            "2026-09-27T11:30:00Z",
+        ),
+        (
+            datetime(2026, 9, 27, 12, 0, tzinfo=UTC),
+            datetime(2026, 9, 27, 12, 30, tzinfo=timezone(timedelta(hours=1))),
+            "2026-09-27T11:59:00Z",
+            "RFC 3161 genTime 2026-09-27T11:30:00Z impossibly precedes "
+            "recordedAt=2026-09-27T11:59:00Z",
+        ),
+    ],
+    ids=[
+        "gen-time-east-accepted",
+        "gen-time-west-postdates",
+        "now-west-accepted",
+        "now-east-predates",
+        "gen-time-east-precedes-the-claim",
+    ],
+)
+def test_a_time_s_offset_moves_the_instant_validate_token_time_decides_on(
+    now: datetime, gen_time: datetime, recorded_at: str, outcome: str | None
+) -> None:
+    """Each verdict here is the one for the UTC instants written beside the
+    case, and each flips if ``validate_token_time`` reads a wall time as
+    UTC. A genTime of 13:00 at +01:00 is 12:00Z, which a verification time
+    of 12:30Z accepts; read as 13:00Z it postdates it. The one-reading
+    property compares two calls of the conversion under test, so a
+    conversion that dropped an offset on both sides passed it (independent
+    review of #98)."""
+
+    def decide() -> str | None:
+        try:
+            validate_token_time(
+                {"recordedAt": recorded_at},
+                gen_time,
+                now=now,
+                max_future_seconds=0,
+                max_token_lead_seconds=0,
+            )
+        except TsaError as exc:
+            return str(exc)
+        return None
+
+    assert decide() == outcome
+
+
+@pytest.mark.parametrize(
+    ("recorded_at", "future", "outcome"),
+    [
+        ("2026-09-27T11:00:00Z", 0, None),
+        (
+            "2026-09-27T11:30:00Z",
+            3600,
+            "RFC 3161 genTime 2026-09-27T11:00:00Z impossibly precedes "
+            "recordedAt=2026-09-27T11:30:00Z",
+        ),
+    ],
+    ids=["accepted", "precedes-the-claim"],
+)
+def test_one_object_given_as_both_times_is_read_once(
+    recorded_at: str, future: int, outcome: str | None
+) -> None:
+    """``validate_token_time`` read ``now`` and then ``gen_time``. Given
+    one object as both, it asked that object's tzinfo twice, so a tzinfo
+    answering +01:00 and then +00:00 put the one time at 11:00Z and at
+    12:00Z. The first case refused a token as postdating itself, and the
+    second accepted a token whose first reading precedes ``recordedAt``.
+    One object is one time: it is read once, and decides as it does with a
+    fixed +01:00 (independent review of #98)."""
+
+    def decide(zone: tzinfo) -> str | None:
+        instant = datetime(2026, 9, 27, 12, tzinfo=zone)
+        try:
+            validate_token_time(
+                {"recordedAt": recorded_at},
+                instant,
+                now=instant,
+                max_future_seconds=future,
+                max_token_lead_seconds=0,
+            )
+        except TsaError as exc:
+            return str(exc)
+        return None
+
+    changing = _ScriptedZone(timedelta(hours=1), timedelta(0))
+    assert decide(changing) == outcome
+    assert changing.calls == 1
+    assert decide(timezone(timedelta(hours=1))) == outcome
 
 
 def test_every_public_witness_entry_refuses_without_formatting_the_callers_time(

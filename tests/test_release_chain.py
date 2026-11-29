@@ -3629,6 +3629,44 @@ def test_a_verifier_time_s_offset_moves_the_instant_that_decides(
     assert str(in_zone.value) == str(in_utc.value)
 
 
+class _RaisingZone(tzinfo):
+    """A tzinfo whose ``utcoffset`` raises the exception it was given."""
+
+    def __init__(self, raised: type[BaseException]) -> None:
+        self.raised = raised
+
+    def utcoffset(self, value: datetime | None) -> timedelta | None:
+        raise self.raised("clock cannot compute an offset")
+
+
+@pytest.mark.parametrize("entry", _RELEASE_CHAIN_ENTRIES)
+@pytest.mark.parametrize(
+    ("raised", "refused"),
+    [(ValueError, True), (TypeError, True), (OverflowError, False), (RuntimeError, False)],
+    ids=["ValueError", "TypeError", "OverflowError", "RuntimeError"],
+)
+def test_a_tzinfo_s_own_exception_leaves_a_release_chain_entry_as_it_leaves_tsa(
+    repo: pathlib.Path, entry: str, raised: type[Exception], refused: bool
+) -> None:
+    """Python cannot tell a tzinfo's own ``ValueError`` or ``TypeError``
+    from the ones ``datetime`` raises for an offset it rejects, so each
+    entry refuses those by name. Any other exception a tzinfo raises
+    propagates as raised, as it does out of ``receipt.tsa``: an entry does
+    not turn the caller's failing code into a ``ReleaseChainError``
+    (independent review of #98)."""
+
+    now = datetime(2026, 1, 1, tzinfo=_RaisingZone(raised))
+    if refused:
+        with pytest.raises(ReleaseChainError) as caught:
+            _verify_with_now(entry, repo, now)
+        assert str(caught.value) == (
+            "verifier time has no valid UTC offset: 2026-01-01T00:00:00"
+        )
+    else:
+        with pytest.raises(raised, match="clock cannot compute an offset"):
+            _verify_with_now(entry, repo, now)
+
+
 class _Formatted(Exception):
     """Raised when something formats a value these tests hand a verifier."""
 

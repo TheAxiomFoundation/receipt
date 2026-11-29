@@ -1419,6 +1419,13 @@ def _verifier_instant(now: datetime) -> datetime:
     verification time: one reading of the offset, and a refusal by name when
     the time names no instant. Each entry point reads it before it reads a
     file or runs OpenSSL, and passes the UTC instant on.
+
+    As in ``receipt.tsa``, an exception a tzinfo raises from ``utcoffset``
+    refuses by name only if it is a ``ValueError`` or ``TypeError``, which
+    Python cannot tell from the ones ``datetime`` raises for an offset it
+    rejects. Any other exception propagates as raised: it is the caller's
+    code failing, not a time this module could decide (independent review
+    of #98).
     """
 
     try:
