@@ -117,6 +117,62 @@ def _declared_source_encoding(source: bytes) -> str | None:
     return codecs.lookup(encoding).name
 
 
+#: The lone surrogates ``surrogateescape`` decodes bytes 0x80-0xFF to.
+_ESCAPED_BYTES = range(0xDC80, 0xDD00)
+
+
+def _utf8_error_in_comments_alone(source: bytes) -> UnicodeDecodeError | None:
+    """The UTF-8 error of a spec whose only non-UTF-8 bytes are in comments.
+
+    Up to 3.13 the compiler skipped comment bytes, so such a spec compiled
+    and ``load_spec`` refused it afterwards as not valid UTF-8. From 3.14 the
+    compiler refuses those bytes itself, so the same file was refused as
+    "raised on load" instead (#109). This decides the case without asking how
+    the running compiler reads comments: each byte that is not UTF-8 becomes
+    one character the source does not otherwise hold, and that text must
+    compile, under no codec declaration but UTF-8, with every such character
+    inside a comment token. Anything else returns ``None`` and is left to the
+    compiler, whose refusal keeps its own text: valid UTF-8; a declaration of
+    another codec or of one the compiler refuses; a non-UTF-8 byte in code or
+    in a string; another syntax error.
+    """
+
+    try:
+        source.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        error = exc
+    else:
+        return None
+    # Line ends as the compiler reads them (see _declared_source_encoding).
+    text = (
+        source.decode("utf-8-sig", "surrogateescape")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+    )
+    marker = next(
+        (chr(point) for point in range(0xE000, 0xF900) if chr(point) not in text),
+        None,
+    )
+    if marker is None:
+        return None
+    marked = text.translate(dict.fromkeys(_ESCAPED_BYTES, marker))
+    try:
+        encoding, _lines = tokenize.detect_encoding(
+            io.BytesIO(marked.encode("utf-8")).readline
+        )
+        if codecs.lookup(encoding).name not in ("utf-8", "utf-8-sig"):
+            return None
+        compile(marked, "<spec>", "exec", dont_inherit=True)
+        in_comments = sum(
+            token.string.count(marker)
+            for token in tokenize.generate_tokens(io.StringIO(marked).readline)
+            if token.type == tokenize.COMMENT
+        )
+    except Exception:  # noqa: BLE001 - what this cannot read, the compiler refuses
+        return None
+    return error if in_comments == marked.count(marker) else None
+
+
 def _exception_name(exc: BaseException) -> str:
     """The exception's class name, or a fixed word if reading it raises.
 
@@ -413,7 +469,11 @@ def load_spec(
     to, so no declaration can turn what reads as a comment into code.
     Byte-compilation errors retain their original refusal; an encoding refusal
     precedes execution errors, a missing
-    SPEC, or a SPEC of the wrong type, without executing the module.
+    SPEC, or a SPEC of the wrong type, without executing the module. One
+    encoding refusal precedes compilation: a spec whose only non-UTF-8 bytes
+    are in comments, and which otherwise compiles, is refused as not valid
+    UTF-8 before its bytes are compiled, so it gets that refusal on every
+    interpreter, whether or not the running compiler reads comment bytes.
     """
 
     import types
@@ -458,6 +518,15 @@ def load_spec(
     # a declaration is refused, and the program executed must be the one the
     # UTF-8 text compiles to, which also covers a declaration the check above
     # does not find where the compiler does.
+    # Bytes that are not UTF-8 in comments alone are refused before anything
+    # compiles them. Whether the compiler reads comment bytes differs by
+    # version (3.11-3.13 skip them, 3.14 onward refuse them as a syntax
+    # error), and the refusal must not (#109).
+    comment_error = _utf8_error_in_comments_alone(source)
+    if comment_error is not None:
+        raise VerifySpecError(
+            f"spec is not valid UTF-8: {spec_path}"
+        ) from comment_error
     # Compile without executing first: even a non-UTF-8 declaration can have
     # a syntax error, whose existing refusal does not require running code.
     try:

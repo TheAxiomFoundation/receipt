@@ -13,9 +13,11 @@ name: CI
 # so a changed image stops the job, with an error that names the expected
 # line, before any test runs. pytest's -rs prints each skip's reason, since
 # one test skips on what OpenSSL prints.
-# Keep the `test` job's name and matrix: the default branch's ruleset
-# requires "test (3.11)", "test (3.12)" and "test (3.13)". When GitHub
-# previews the next Ubuntu LTS, add a job for it.
+# Keep the `test` job's name and its 3.11, 3.12 and 3.13 entries: the
+# default branch's ruleset requires "test (3.11)", "test (3.12)" and
+# "test (3.13)". The matrix also runs 3.14 and 3.15, the rest of CPython's
+# supported window (#109); making those two required is a ruleset change,
+# not one here. When GitHub previews the next Ubuntu LTS, add a job for it.
 
 on:
   push:
@@ -28,8 +30,10 @@ jobs:
   test:
     runs-on: ubuntu-26.04
     strategy:
+      # A 3.14 or 3.15 failure must not cancel the required 3.11-3.13 jobs.
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

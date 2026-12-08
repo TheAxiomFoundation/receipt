@@ -773,6 +773,36 @@ def test_verify_commit_reads_malformed_gh_output_as_no_identity(
     assert verify_commit(pathlib.Path("/repo"), COMMIT, spec=_spec()) == "<verified>"
 
 
+@pytest.mark.parametrize("past_the_bound", [False, True])
+def test_gh_output_past_the_depth_bound_is_unreadable_on_every_interpreter(
+    monkeypatch: pytest.MonkeyPatch, past_the_bound: bool
+) -> None:
+    """How deep gh's output may nest before it is unreadable is
+    ``receipt._bounded_json``'s ``MAX_DEPTH``, not the stack ``json.loads``
+    has left. With ``json.loads`` alone, output nested past the stack was
+    unreadable on 3.11-3.13 and could be read from 3.14 wherever the thread
+    had stack to spare, so the logged identity depended on the interpreter
+    (#109). The outer list is one level, so 127 more is the bound."""
+
+    enforced = (
+        "https://github.com/MaxGhenis/brier/.github/workflows/"
+        "roll-docket.yml@refs/heads/main"
+    )
+    levels = 127 + past_the_bound
+    result = {
+        "verificationResult": {
+            "signature": {"certificate": {"subjectAlternativeName": enforced}}
+        }
+    }
+    stdout = json.dumps([result])[:-1] + ", " + "[" * levels + "]" * levels + "]"
+    decoded = json.loads(stdout)
+    assert decoded[0] == result and len(decoded) == 2
+    _accepting_gh(monkeypatch, stdout)
+    assert verify_commit(pathlib.Path("/repo"), COMMIT, spec=_spec()) == (
+        "<verified>" if past_the_bound else enforced.removeprefix("https://")
+    )
+
+
 # --- 0.6.2 review, L6 finding 15: a frozen spec keeps exact strings
 
 
