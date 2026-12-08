@@ -6,6 +6,82 @@ input the package used to accept, or accept for the wrong reason.
 
 ## 0.7.0 (unreleased)
 
+### Deep JSON and non-UTF-8 spec comments get the package's refusal (#109)
+
+Two refusals followed the interpreter rather than the input, so CPython 3.14
+and 3.15 gave some inputs a different refusal from 3.11-3.13. Each is now
+decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
+
+- Deep JSON. `json.loads` raises `RecursionError` at a depth the interpreter
+  sets, and from 3.14 only where the thread's C stack runs out first: 3.14.7
+  and 3.15.2 decode a 200,000-deep array in a thread with a 256 MB stack,
+  where 3.13.9 raises, and the 3.15 CI runner decoded it in a test (#105).
+  `receipt.corpus` journal rows, the append gate's base prefix manifest, and
+  the `gh attestation verify` output `receipt.attest` logs an identity from
+  are now read by `receipt._bounded_json`, as the gate's candidate manifest
+  and rows, release-chain manifests and the TSA readers already were: at most
+  128 nested containers and 4,300 digits in an integer literal, whatever the
+  interpreter. Its pure-Python depth scan now runs only on text holding more
+  than 128 brackets, so a journal or ledger row of ordinary shape skips it.
+  - A journal row past either bound is refused with `journal row <n> cannot
+    be decoded within the decoder's limits: <reason>`, the reason being the
+    bound's own text, such as `JSON nesting exceeds 128 levels at char 128`
+    or `JSON integer literal has 4301 digits, more than 4300`. The refusal
+    used to end in the exception's name instead (`... within the
+    interpreter's limits: RecursionError` or `ValueError`), and a row nested
+    from 129 levels to the interpreter's limit was decoded and refused for
+    its shape (`journal row <n> is not a JSON object`, an unknown kind, or
+    keys that are not closed-world). No valid row nests deeper than two
+    levels, so no journal that verified is refused.
+  - Not changed: a row that also repeats a key can be refused as `journal
+    row has duplicate key '<key>'` instead. A row nested up to the
+    interpreter's limit gets that on every version; one nested past it gets
+    the bound's refusal in the main thread and the duplicate key in a
+    large-stack thread on 3.14 and 3.15. Both are refusals.
+  - A base prefix manifest nested past 128 levels gets the existing `base
+    <ref> immutable prefix manifest is not valid JSON`. New refusal: one
+    shallower than the interpreter's limit was read, and when its three
+    compared fields matched the candidate's the gate went on.
+  - gh output nested past 128 levels is unreadable output, so the log line
+    reads `<verified>`. Acceptance is still gh's exit status alone.
+  - Not changed: the label naming a rewritten ledger row in a refusal is read
+    with `json.loads`, deliberately, so a row nested past the running
+    interpreter's stack can be labelled `(?)` on one version and by its id on
+    another. The refusal itself does not change.
+- Non-UTF-8 spec comments. Up to 3.13 the compiler skips comment bytes, so a
+  spec whose only non-UTF-8 bytes were in comments compiled and `load_spec`
+  refused it as `spec is not valid UTF-8: <path>`. Under a declaration that
+  spells UTF-8 another way (`utf8`, `u8`, `UTF8` or `cp65001`) every compiler
+  from 3.11 decoded the whole file instead and `load_spec` reported `spec
+  module raised on load: <path>: 'utf-8' codec can't decode byte ...`; such a
+  spec now gets `spec is not valid UTF-8: <path>` as well. From 3.14 the
+  compiler refuses those bytes itself, and `load_spec` reported `spec module
+  raised on load: <path>: Non-UTF-8 code starting with ...`. `load_spec` now
+  decides that case before compiling anything: each non-UTF-8 byte stands in
+  as a character the file does not otherwise hold, and if that text compiles
+  under no codec declaration but UTF-8 with every such character in a comment,
+  the spec is refused as `spec is not valid UTF-8: <path>`, on every
+  interpreter and without executing it. A non-UTF-8 byte in code, a string or
+  a docstring, or beside another syntax error or a codec declaration the
+  compiler refuses, keeps the compiler's own refusal, whose words differ
+  between 3.13 and 3.14 as before. A declared codec other than UTF-8 keeps
+  `spec declares source encoding <codec>; ...`.
+  - Not changed: a non-UTF-8 byte in a first-line comment above a
+    second-line declaration of another codec is still read differently by
+    `tokenize.detect_encoding`, so 3.11.15 and 3.13.9 refuse that spec as
+    not valid UTF-8 and 3.14.7 and 3.15.2 by its declared codec. A spec
+    that already holds every private-use character from U+E000 to U+F8FF
+    leaves no stand-in character, and keeps the compiler's own refusal.
+    All of these are refusals before the spec executes.
+- Tests. The journal decode tests now expect the bounds' text, add a row one
+  level past the bound (which `json.loads` reads on every interpreter), and
+  pin a row at the bound as decoded. New tests cover a base manifest at, one
+  past and far past the bound; gh output at and one past it; and nine
+  comment layouts under the running compiler and under a stand-in for the
+  3.14 compiler, beside seven inputs that keep the compiler's refusal. The
+  UTF-8 comment test no longer compiles its spec as it stands, which 3.14
+  refuses, but with the comment's byte as UTF-8.
+
 ### `AppendGateSpec` refuses a prefix schema pin that names no schema
 
 An `AppendGateSpec` that constructs now names the prefix manifest schema it

@@ -892,8 +892,13 @@ def check_prefix_anchored_to_base(
     base_text = _as_text(
         base.tree.blob(entry, limit=MAX_JOURNAL_BYTES), candidate.prefix_relative
     )
+    # The bounded decoder, as for the candidate's manifest in check_prefix:
+    # json.loads left the depth to the interpreter, so a base manifest nested
+    # past its stack was refused on 3.11-3.13 and could be read, and its
+    # three fields compared, where 3.14 or later had stack to spare (#109).
+    # JsonBoundError is a ValueError, so a bound gets this same refusal.
     try:
-        base_prefix = json.loads(base_text)
+        base_prefix = bounded_json.loads(base_text)
     except (ValueError, RecursionError) as exc:
         raise AppendError(
             f"base {base.ref} immutable prefix manifest is not valid JSON"

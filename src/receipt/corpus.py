@@ -51,6 +51,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from receipt import _bounded_json as bounded_json
 from receipt._names import (
     ALIAS_CAPABLE_SUFFIX_RE,
     PORTABLE_COMPONENT_MAX_BYTES,
@@ -996,18 +997,34 @@ def _sha256(value: Any, label: str) -> str:
 
 
 def _parse_row(line: str, number: int, spec: CorpusSpec) -> dict[str, Any]:
+    # receipt._bounded_json, like every other reader of producer JSON: nesting
+    # past MAX_DEPTH and integer literals past MAX_INTEGER_DIGITS are refused
+    # by the decoder's own bound. json.loads alone left the depth to the
+    # interpreter: 200,000 nested arrays raise RecursionError on 3.11-3.13,
+    # but from 3.14 only where the thread's C stack runs out first, and the
+    # 3.15 CI runner decoded them, so one row got two refusals (#109). No
+    # journal row can be valid deeper than two levels (gate
+    # evidence maps strings to strings), so the bound refuses nothing that
+    # was accepted; it decides which refusal such a row gets.
     try:
-        parsed = json.loads(line, object_pairs_hook=_object_without_duplicates)
+        parsed = bounded_json.loads(
+            line, object_pairs_hook=_object_without_duplicates
+        )
     except CorpusError:
         raise
     except json.JSONDecodeError as exc:
         raise CorpusError(f"journal row {number} is not valid JSON: {exc}") from exc
+    except bounded_json.JsonBoundError as exc:
+        raise CorpusError(
+            f"journal row {number} cannot be decoded within the decoder's "
+            f"limits: {exc}"
+        ) from exc
     except (ValueError, RecursionError) as exc:
-        # json.loads's other refusals are not JSONDecodeError: an integer
-        # literal over the interpreter's digit limit raises ValueError, and
-        # nesting past the decoder's stack raises RecursionError. Both are
-        # journal bytes a producer chose, and both escaped as interpreter
-        # exceptions (0.6.2 review, L4 finding 3).
+        # The bounded decoder turns json.loads's own ValueError and
+        # RecursionError into JsonBoundError. What is left is a caller
+        # already within a frame or two of the recursion limit, where the
+        # depth scan itself can raise; that is still a refusal, never an
+        # interpreter exception (0.6.2 review, L4 finding 3).
         raise CorpusError(
             f"journal row {number} cannot be decoded within the interpreter's "
             f"limits: {type(exc).__name__}"

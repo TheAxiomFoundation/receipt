@@ -20,7 +20,6 @@ default.
 
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import re
@@ -31,6 +30,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from receipt import _bounded_json as bounded_json
 from receipt.canonical import canonical_bytes
 
 
@@ -475,9 +475,11 @@ def verify_commit(
                 # gh already enforced the certificate identity; parse it back
                 # out of the certificate fields for the log line only. Output
                 # too deep for the decoder is unreadable output, like any
-                # other, and not a crash.
+                # other, and not a crash. The decoder is receipt._bounded_json,
+                # so "too deep" is its MAX_DEPTH on every interpreter, not
+                # whatever stack json.loads had left (#109).
                 try:
-                    parsed = json.loads(completed.stdout)
+                    parsed = bounded_json.loads(completed.stdout)
                 except (ValueError, RecursionError):
                     parsed = None
                 enforced = re.compile(cert_identity_pattern(spec))

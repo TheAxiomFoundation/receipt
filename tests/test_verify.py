@@ -380,7 +380,16 @@ def test_load_spec_refuses_invalid_utf8_before_execution_and_spec_validation(
         + body
     )
     path = _spec_file(tmp_path, source)
-    compile(source, str(path.resolve()), "exec", dont_inherit=True)
+    # The comment's byte is the only fault: as UTF-8 the spec compiles.
+    # Whether the compiler reads the byte itself differs by version (3.11-3.13
+    # skip comment bytes, 3.14 onward refuse them), so the bytes are not
+    # compiled as they stand (#109).
+    compile(
+        source.replace(b"caf\xe9", "café".encode()),
+        str(path.resolve()),
+        "exec",
+        dont_inherit=True,
+    )
 
     with pytest.raises(VerifySpecError) as caught:
         load_spec(
@@ -441,6 +450,151 @@ def test_invalid_utf8_comments_refuse_without_execution_or_module_state_changes(
             assert sys.modules[module_name] is sentinel
         else:
             assert module_name not in sys.modules
+
+
+def _compile_refusing_non_utf8_bytes(
+    source: Any, filename: Any, mode: Any, *args: Any, **kwargs: Any
+) -> Any:
+    """``compile`` as CPython 3.14 and later run it on spec bytes.
+
+    3.11-3.13 skip comment bytes, so a byte that is not UTF-8 in a comment
+    compiles; 3.14.7 and 3.15.2 refuse it as ``Non-UTF-8 code starting with
+    ...`` wherever it is, unless a declaration names another codec. This
+    stands in for that compiler on an interpreter that is not one (#109).
+    """
+
+    if isinstance(source, bytes) and verify_module._declared_source_encoding(
+        source
+    ) in (None, "utf-8", "utf-8-sig"):
+        try:
+            source.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise SyntaxError(
+                f"Non-UTF-8 code starting with {source[exc.start:exc.start + 1]!r}"
+            ) from None
+    return builtins.compile(source, filename, mode, *args, **kwargs)
+
+
+def _runs(marker: pathlib.Path) -> bytes:
+    return f"open({str(marker)!r}, 'w').close()\n".encode()
+
+
+COMMENT_LAYOUTS = {
+    "comment-line": lambda run: b"# caf\xe9\n" + run + SPEC_SOURCE,
+    "trailing-comment": lambda run: run[:-1] + b"  # \xff\n" + SPEC_SOURCE,
+    "shebang": lambda run: b"#!/usr/bin/env python \xff\n" + run + SPEC_SOURCE,
+    "after-utf8-cookie": lambda run: b"# coding: utf-8\n# \xff\n" + run + SPEC_SOURCE,
+    "bom": lambda run: b"\xef\xbb\xbf# \xff\n" + run + SPEC_SOURCE,
+    "crlf": lambda run: b"# \xff\r\n" + run + SPEC_SOURCE,
+    "lone-cr": lambda run: b"# \xff\r" + run + SPEC_SOURCE,
+    "indented-block": lambda run: (
+        run + SPEC_SOURCE + b"if True:\n    # \xc3\x28\n    pass\n"
+    ),
+    "several-comments": lambda run: (
+        b"# \xe9\n" + run + b"# \xf0\x9f and \x80\n" + SPEC_SOURCE + b"# \xed\xa0\x80\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("layout", sorted(COMMENT_LAYOUTS))
+@pytest.mark.parametrize("compiler", ["running", "refuses-non-utf8-bytes"])
+def test_non_utf8_bytes_in_comments_alone_refuse_whatever_the_compiler_reads(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layout: str,
+    compiler: str,
+) -> None:
+    """The refusal no longer depends on how the compiler reads comments.
+
+    A spec whose only non-UTF-8 bytes are comments compiled on 3.11-3.13 and
+    was refused afterwards as not valid UTF-8; from 3.14 the compiler itself
+    refused the same bytes, so the refusal was "raised on load" (#109). Each
+    layout runs under the interpreter's own compiler and under one that
+    refuses non-UTF-8 bytes as 3.14 onward do, and both say the same."""
+
+    if compiler != "running":
+        monkeypatch.setattr(
+            verify_module, "compile", _compile_refusing_non_utf8_bytes, raising=False
+        )
+    marker = tmp_path / "spec-executed"
+    source = COMMENT_LAYOUTS[layout](_runs(marker))
+    path = _spec_file(tmp_path, source)
+
+    with pytest.raises(VerifySpecError) as caught:
+        load_spec(path, expect_sha256=hashlib.sha256(source).hexdigest())
+
+    assert str(caught.value) == f"spec is not valid UTF-8: {path.resolve()}"
+    assert type(caught.value.__cause__) is UnicodeDecodeError
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        b"'''\xff'''\n" + SPEC_SOURCE,
+        SPEC_SOURCE + b"'\xff'\n",
+        b"x = b'\xff'\n" + SPEC_SOURCE,
+        b"x = f'\xff{1}'\n" + SPEC_SOURCE,
+        b"# \xe9\n\xff\n" + SPEC_SOURCE,
+        b"# \xff\nif \n",
+        b"# coding: bogus\n# \xff\n" + SPEC_SOURCE,
+    ],
+    ids=[
+        "docstring",
+        "unused-string",
+        "bytes-literal",
+        "f-string",
+        "comment-and-code",
+        "comment-and-syntax-error",
+        "comment-and-unknown-codec",
+    ],
+)
+def test_non_utf8_bytes_outside_comments_keep_the_compilers_refusal(
+    tmp_path: pathlib.Path, source: bytes
+) -> None:
+    """Only comment bytes are decided before compiling. A non-UTF-8 byte in a
+    string, a docstring (even one the compiler drops) or code, or beside a
+    syntax error or a codec the compiler refuses, is still the compiler's
+    refusal in the compiler's words. (For the f-string, 3.13's compiler
+    raises ``UnicodeDecodeError`` rather than ``SyntaxError``.)"""
+
+    path = _spec_file(tmp_path, source)
+    resolved = path.resolve()
+    with pytest.raises((SyntaxError, ValueError)) as compiler_caught:
+        compile(source, str(resolved), "exec", dont_inherit=True)
+
+    with pytest.raises(VerifySpecError) as loader_caught:
+        load_spec(path)
+
+    assert str(loader_caught.value) == (
+        f"spec module raised on load: {resolved}: {compiler_caught.value}"
+    )
+    assert type(loader_caught.value.__cause__) is type(compiler_caught.value)
+
+
+@pytest.mark.parametrize("compiler", ["running", "refuses-non-utf8-bytes"])
+def test_a_declared_codec_keeps_its_refusal_beside_non_utf8_comment_bytes(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, compiler: str
+) -> None:
+    """Latin-1 bytes under a latin-1 declaration compile on every version;
+    the refusal names the declaration, as before, not the UTF-8 error."""
+
+    if compiler != "running":
+        monkeypatch.setattr(
+            verify_module, "compile", _compile_refusing_non_utf8_bytes, raising=False
+        )
+    marker = tmp_path / "spec-executed"
+    source = b"# coding: latin-1\n# caf\xe9\n" + _runs(marker) + SPEC_SOURCE
+    path = _spec_file(tmp_path, source)
+
+    with pytest.raises(VerifySpecError) as caught:
+        load_spec(path)
+
+    assert str(caught.value) == (
+        "spec declares source encoding iso8859-1; a spec must be UTF-8 so it "
+        f"executes as the text a reviewer reads: {path.resolve()}"
+    )
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize("bypass_declaration_check", [False, True])

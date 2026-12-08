@@ -4578,6 +4578,48 @@ def test_a_base_prefix_manifest_that_is_not_json_is_an_append_error(
         run_gate(candidate, base_ref=base)
 
 
+@pytest.mark.parametrize("levels", [127, 128, 100_000])
+def test_a_base_prefix_manifest_is_read_under_the_depth_bound(
+    tmp_path: pathlib.Path, levels: int
+) -> None:
+    """The base manifest is decoded by ``receipt._bounded_json``, like the
+    candidate's. With ``json.loads`` alone, a base manifest nested past the
+    interpreter's stack was refused on 3.11-3.13 and could be read, and its
+    three compared fields found equal, from 3.14 wherever the thread had
+    stack to spare (#109). The manifest object is one level, so a field
+    holding 127 nested lists is the bound; one more is refused, on every
+    interpreter, by the refusal an unreadable base manifest always got."""
+
+    candidate = base_repository(tmp_path)
+    path = candidate.root / CHAIN_SPEC.prefix_relative
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["note"] = _nested(levels) if levels < 1000 else None
+    text = json.dumps(manifest)
+    if levels >= 1000:
+        # Too deep for json.dumps to write; spelled out instead.
+        text = text.replace("null", "[" * levels + "0" + "]" * levels)
+    path.write_text(text + "\n", encoding="utf-8")
+    git(candidate.root, "add", "-A")
+    git(candidate.root, "commit", "--quiet", "-m", f"base manifest {levels} deep")
+    base = git(candidate.root, "rev-parse", "HEAD")
+    write_prefix_manifest(
+        candidate.root,
+        [observation_row(number) for number in range(1, BASE_ROW_COUNT + 1)],
+    )
+    append_one_row(candidate)
+
+    if levels == 127:
+        assert run_gate(candidate, base_ref=base).startswith(
+            "thesis-facts append check OK: 3 rows"
+        )
+        return
+    with pytest.raises(AppendError) as caught:
+        run_gate(candidate, base_ref=base)
+    assert str(caught.value) == (
+        f"base {base} immutable prefix manifest is not valid JSON"
+    )
+
+
 def test_a_gate_only_proposal_cannot_rewrite_a_ledger_its_spec_left_unclassified(
     tmp_path: pathlib.Path,
 ) -> None:
