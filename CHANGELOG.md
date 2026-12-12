@@ -19,6 +19,14 @@ input the package used to accept, or accept for the wrong reason.
   keyword as `verify_threshold`. Pass `False` for new material. Pass `True`
   only when retired keys may vouch for immutable history.
 
+### Check key fields before counting signatures
+
+The keyring verifiers read each key's fields once, then check and use private
+copies. They require an exact `str` for `key_id`, `fingerprint` and `scheme`
+and refuse other types with `keyring <field> must be a str; found=<type>`.
+They check all field types before they check values and duplicates, so a
+keyring with several errors can trigger a different first refusal.
+
 ### Bound JSON decoding across Python versions (#109)
 
 - Deep JSON. `json.loads` raises `RecursionError` at a depth the interpreter
@@ -637,8 +645,8 @@ New refusals, each of an input 0.6.1 accepted or crashed on:
   ASCII `YYYY-MM-DD` `observed_at` naming a real day, and no repeated JSON
   key; the frozen prefix manifest is compared as JSON values (`true` and `1.0`
   are not `1`) and `prefixLineCount` must be a JSON integer; a gate-only
-  proposal that changes the ledger or its prefix manifest refuses whatever
-  the spec's surfaces classify; row text quoted in a refusal has unprintable
+  proposal that changes the ledger, its prefix manifest or their ancestors
+  fails regardless of how the spec classifies those paths; row text quoted in a refusal has unprintable
   characters escaped (printable text, and every refusal the differential
   harness binds, is unchanged).
 - `receipt.attest`: `AttestSpec` text fields and workflows must be exactly
