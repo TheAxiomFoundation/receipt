@@ -110,8 +110,16 @@ def _declared_source_encoding(source: bytes) -> str | None:
     """
 
     translated = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    lines = io.BytesIO(translated)
+
+    def readline() -> bytes:
+        # Before 3.14, detect_encoding stops at a non-UTF-8 comment on
+        # line one and misses the declaration on line two (#111). Replace
+        # malformed bytes for detection alone, never for compilation.
+        return lines.readline().decode("utf-8", "replace").encode("utf-8")
+
     try:
-        encoding, _lines = tokenize.detect_encoding(io.BytesIO(translated).readline)
+        encoding, _lines = tokenize.detect_encoding(readline)
     except SyntaxError:
         return None
     return codecs.lookup(encoding).name

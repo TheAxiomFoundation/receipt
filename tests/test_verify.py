@@ -572,19 +572,26 @@ def test_non_utf8_bytes_outside_comments_keep_the_compilers_refusal(
     assert type(loader_caught.value.__cause__) is type(compiler_caught.value)
 
 
+@pytest.mark.parametrize(
+    "header",
+    [b"# coding: latin-1\n# caf\xe9\n", b"# \xff\n# coding: latin-1\n"],
+    ids=["declaration-first", "comment-first"],
+)
 @pytest.mark.parametrize("compiler", ["running", "refuses-non-utf8-bytes"])
 def test_a_declared_codec_keeps_its_refusal_beside_non_utf8_comment_bytes(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, compiler: str
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    compiler: str,
+    header: bytes,
 ) -> None:
-    """Latin-1 bytes under a latin-1 declaration compile on every version;
-    the refusal names the declaration, as before, not the UTF-8 error."""
+    """Name the declared codec even when a non-UTF-8 comment precedes it (#111)."""
 
     if compiler != "running":
         monkeypatch.setattr(
             verify_module, "compile", _compile_refusing_non_utf8_bytes, raising=False
         )
     marker = tmp_path / "spec-executed"
-    source = b"# coding: latin-1\n# caf\xe9\n" + _runs(marker) + SPEC_SOURCE
+    source = header + _runs(marker) + SPEC_SOURCE
     path = _spec_file(tmp_path, source)
 
     with pytest.raises(VerifySpecError) as caught:
