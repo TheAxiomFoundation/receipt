@@ -78,11 +78,12 @@ decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
   - Private-use characters in comments (#111). A spec that used all
     characters in U+E000-U+F8FF left the comment check without a marker.
     For malformed UTF-8 in comments alone with no codec declaration,
-    the loader on CPython 3.14.7 reported `spec module raised on load: <path>:
-    Non-UTF-8 code ...` where the loader on 3.13.9 reported `spec is not valid UTF-8:
-    <path>`. The check now looks for a spare character in U+F0000-U+FFFFD
-    and U+100000-U+10FFFD as well. When it finds one and the text otherwise
-    compiles, auditors see `spec is not valid UTF-8: <path>` on both.
+    CPython 3.11.15, 3.12.14 and 3.13.9 gave the loader's diagnostic
+    `spec is not valid UTF-8: <path>`. On 3.14.7 the loader reported
+    `spec module raised on load: <path>: Non-UTF-8 code ...`.
+    The check now looks for a spare character in U+F0000-U+FFFFD and
+    U+100000-U+10FFFD as well. When it finds one and the text otherwise
+    compiles, the loader reports `spec is not valid UTF-8: <path>`.
     If the file uses every character in all three ranges, the compiler
     still determines the wording. The loader refused these inputs before
     execution in either case and still does.
@@ -96,9 +97,10 @@ decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
   refuses, but with the comment's byte as UTF-8. The declared-codec tests
   compile the original comment-only headers and check the refusal before
   execution, including GBK and Shift-JIS sequences that byte substitution
-  would break (#111). Ten more cases cover private-use characters in strings,
-  the last free marker, complete exhaustion, a malformed byte in a string
-  and both supplementary planes under each compiler behavior.
+  would break (#111). Twelve more cases cover private-use characters in
+  strings, the last free marker and malformed bytes in strings. They check
+  both supplementary planes and refusal before execution with no marker
+  left under each compiler behavior.
 
 ### `AppendGateSpec` refuses a prefix schema pin that names no schema
 

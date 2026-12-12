@@ -59,8 +59,10 @@ def _compile_refusing_non_utf8_bytes(
     if isinstance(source, bytes):
         try:
             source.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            raise SyntaxError("Non-UTF-8 code in comment") from None
+        except UnicodeDecodeError as exc:
+            raise SyntaxError(
+                f"Non-UTF-8 code starting with {source[exc.start:exc.start + 1]!r}"
+            ) from None
     return builtins.compile(source, *args, **kwargs)
 
 
@@ -70,6 +72,7 @@ def _compile_refusing_non_utf8_bytes(
     [
         pytest.param(BMP, id="bmp-full"),
         pytest.param(BMP + PLANE_15, id="bmp-and-plane-15-full"),
+        pytest.param(BMP + PLANE_15 + PLANE_16, id="all-markers-used"),
     ],
 )
 def test_load_spec_refuses_a_malformed_comment_with_every_bmp_marker(
@@ -85,12 +88,22 @@ def test_load_spec_refuses_a_malformed_comment_with_every_bmp_marker(
     path = tmp_path / "spec.py"
     path.write_bytes(b"# " + occupied + b"\xff\npass\n")
 
+    executed = False
+
     def unexpected_exec(*args: object) -> None:
+        nonlocal executed
+        executed = True
         raise AssertionError("load_spec tried to execute the malformed spec")
 
     monkeypatch.setattr(verify, "exec", unexpected_exec, raising=False)
     with pytest.raises(verify.VerifySpecError) as caught:
         verify.load_spec(path)
+
+    assert not executed
+    if occupied == BMP + PLANE_15 + PLANE_16:
+        # Without a free marker, either the compiler or decoding refuses.
+        assert isinstance(caught.value.__cause__, (SyntaxError, UnicodeDecodeError))
+        return
 
     assert str(caught.value) == f"spec is not valid UTF-8: {path.resolve()}"
     assert type(caught.value.__cause__) is UnicodeDecodeError
