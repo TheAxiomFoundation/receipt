@@ -164,8 +164,19 @@ def _utf8_error_in_comments_alone(source: bytes) -> UnicodeDecodeError | None:
         .replace("\r\n", "\n")
         .replace("\r", "\n")
     )
+    present = set(text)
+    private_use = (
+        range(0xE000, 0xF900),
+        range(0xF0000, 0xFFFFE),
+        range(0x100000, 0x10FFFE),
+    )
     marker = next(
-        (chr(point) for point in range(0xE000, 0xF900) if chr(point) not in text),
+        (
+            char
+            for plane in private_use
+            for char in map(chr, plane)
+            if char not in present
+        ),
         None,
     )
     if marker is None:

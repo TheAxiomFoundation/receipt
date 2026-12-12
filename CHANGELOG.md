@@ -75,13 +75,18 @@ decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
     such a byte. The tested second-line GBK and Shift-JIS declarations
     likewise give the declared codec, `gbk` or `shift_jis`, when the
     original bytes compile. All these inputs were already refused.
-  - Not changed: a spec containing every character in U+E000-U+F8FF
-    leaves no stand-in for the comment check. For the comment-only case
-    with no declaration, CPython 3.11.15, 3.12.14 and 3.13.9 compile the
-    bytes and `load_spec` reports `spec is not valid UTF-8: <path>`.
-    On 3.14.7 the compiler refuses the bytes and `load_spec` reports
+  - Private-use characters in comments (#111). A spec that used all
+    characters in U+E000-U+F8FF left the comment check without a marker.
+    For malformed UTF-8 in comments alone with no codec declaration,
+    CPython 3.11.15, 3.12.14 and 3.13.9 gave the loader's diagnostic
+    `spec is not valid UTF-8: <path>`. On 3.14.7 the loader reported
     `spec module raised on load: <path>: Non-UTF-8 code ...`.
-    All of these are refusals before the spec executes.
+    The check now looks for a spare character in U+F0000-U+FFFFD and
+    U+100000-U+10FFFD as well. When it finds one and the text otherwise
+    compiles, the loader reports `spec is not valid UTF-8: <path>`.
+    If the file uses every character in all three ranges, the compiler
+    still determines the wording. The loader refused these inputs before
+    execution in either case and still does.
 - Tests. The journal decode tests now expect the bounds' text, add a row one
   level past the bound (which `json.loads` reads on every interpreter), and
   pin a row at the bound as decoded. New tests cover a base manifest at, one
@@ -92,7 +97,10 @@ decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
   refuses, but with the comment's byte as UTF-8. The declared-codec tests
   compile the original comment-only headers and check the refusal before
   execution, including GBK and Shift-JIS sequences that byte substitution
-  would break (#111).
+  would break (#111). Twelve more cases cover private-use characters in
+  strings, the last free marker and malformed bytes in strings. They check
+  both supplementary planes and refusal before execution with no marker
+  left under each compiler behavior.
 
 ### `AppendGateSpec` refuses a prefix schema pin that names no schema
 
