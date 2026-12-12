@@ -62,7 +62,7 @@ def test_public_patch_installed_before_verify_import_governs(signed_repo):
         """ % PATCHED_TEXT
     )
     completed = subprocess.run(
-        [sys.executable, "-c", code, str(signed_repo.root / "verification/spec.py"),
+        [sys.executable, "-c", code, str(signed_repo.root / "verification/policy.json"),
          str(signed_repo.root), signed_repo.base],
         cwd=ROOT, capture_output=True, text=True, timeout=300,
         env=os.environ | {"PYTHONPATH": str(ROOT / "src")},

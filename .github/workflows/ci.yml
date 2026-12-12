@@ -1,7 +1,7 @@
 name: CI
 
 # receipt runs the system `openssl` for its RFC 3161 and certificate checks
-# (tsa.py, release_chain.py) and, when the `cryptography` package is
+# (_tsa.py, release_chain.py) and, when the `cryptography` package is
 # missing, to verify Ed25519 signatures (sign.py); release_chain.py parses
 # what `openssl ts -reply -text` prints. So the OpenSSL on the runner is
 # part of what these jobs test. The jobs name their Ubuntu release, because

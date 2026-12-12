@@ -40,7 +40,7 @@ from typing import Any, Literal
 
 from receipt import _bounded_json as bounded_json
 from receipt import sign as _sign
-from receipt import tsa as _tsa
+from receipt import _tsa
 from receipt._names import (
     NamePolicyError,
     ascii_fold_text,

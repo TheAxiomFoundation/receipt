@@ -57,7 +57,7 @@ def repo(built: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 def run(repo: pathlib.Path, *extra: str) -> int:
-    return main(["verify", "--spec", str(repo / "verification/spec.py"),
+    return main(["verify", "--spec", str(repo / "verification/policy.json"),
                  "--root", str(repo), *extra])
 
 
@@ -130,7 +130,7 @@ def test_verifies_a_published_corpus_from_a_clone(
 def test_default_root_walks_from_the_spec_to_the_repository_top_level(
     repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    spec_path = repo / "verification/spec.py"
+    spec_path = repo / "verification/policy.json"
 
     assert main(["verify", "--spec", str(spec_path), "--json"]) == EXIT_OK
 
@@ -201,10 +201,10 @@ def _clone_with_committed_link(
     ("link", "target", "spec"),
     [
         # The spec's own directory is the link.
-        ("verification", "vendor/good/verification", "verification/spec.py"),
+        ("verification", "vendor/good/verification", "verification/policy.json"),
         # The link names the submodule's top level, so a lexical walk alone
         # would stop at the link and still verify the submodule.
-        ("audit", "vendor/good", "audit/verification/spec.py"),
+        ("audit", "vendor/good", "audit/verification/policy.json"),
     ],
 )
 def test_default_root_refuses_a_spec_named_through_a_committed_symlink(
@@ -251,7 +251,7 @@ def test_default_root_refuses_a_spec_named_through_a_committed_symlink(
     assert payload["verdict"] == "FAIL"
 
     # The submodule is a corpus that verifies when it is the one named.
-    submodule_spec = clone / "vendor/good/verification/spec.py"
+    submodule_spec = clone / "vendor/good/verification/policy.json"
     assert main(["verify", "--spec", str(submodule_spec), "--json"]) == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
     assert payload["root"] == str((clone / "vendor/good").resolve())
@@ -271,13 +271,13 @@ def test_default_root_refusal_survives_spec_and_anchor_pins(
         link="verification",
         target="vendor/good/verification",
     )
-    spec_path = clone / "verification/spec.py"
+    spec_path = clone / "verification/policy.json"
     materialized = tmp_path / "pinned"
     materialized.mkdir()
     pins = (
         "--expect-spec-sha256",
         hashlib.sha256(
-            (good / "verification/spec.py").read_bytes()
+            (good / "verification/policy.json").read_bytes()
         ).hexdigest(),
         "--expect-anchor-set",
         anchor_set_from_materialized_tree(good, materialized),
@@ -302,14 +302,14 @@ def test_default_root_ignores_links_above_the_repository_top_level(
 
     ambient = tmp_path / "ambient"
     ambient.symlink_to(tmp_path, target_is_directory=True)
-    spec_path = ambient / repo.name / "verification/spec.py"
+    spec_path = ambient / repo.name / "verification/policy.json"
 
     assert main(["verify", "--spec", str(spec_path), "--json"]) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["root"] == str(repo.resolve())
 
     # A relative spec path walks from the working directory.
     monkeypatch.chdir(repo)
-    assert main(["verify", "--spec", "verification/spec.py", "--json"]) == EXIT_OK
+    assert main(["verify", "--spec", "verification/policy.json", "--json"]) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["root"] == str(repo.resolve())
 
 
@@ -324,7 +324,7 @@ def test_default_root_refuses_a_top_level_named_through_a_symlink(
 
     checkout = tmp_path / "checkout"
     checkout.symlink_to(repo, target_is_directory=True)
-    spec_path = checkout / "verification/spec.py"
+    spec_path = checkout / "verification/policy.json"
 
     assert main(["verify", "--spec", str(spec_path), "--json"]) == EXIT_USAGE
     payload = json.loads(capsys.readouterr().out)
@@ -350,19 +350,19 @@ def test_default_root_refuses_a_dotdot_that_resolves_past_a_link(
     clone = tmp_path / "clone"
     for directory in (".git", "verification", "vendor/good/.git", "vendor/verification"):
         (clone / directory).mkdir(parents=True)
-    (clone / "verification/spec.py").write_text("SPEC = None\n")
-    (clone / "vendor/verification/spec.py").write_text("SPEC = None\n")
+    (clone / "verification/policy.json").write_text("SPEC = None\n")
+    (clone / "vendor/verification/policy.json").write_text("SPEC = None\n")
     (clone / "x").symlink_to("vendor/good", target_is_directory=True)
     (clone / "plain").mkdir()
 
-    spec_path = clone / "x" / ".." / "verification" / "spec.py"
+    spec_path = clone / "x" / ".." / "verification" / "policy.json"
     with pytest.raises(_DefaultRootError) as caught:
         _default_root(spec_path)
     assert str(caught.value) == (
         "the spec's path resolves to a file other than the one it names below "
         f"its repository top level; supply --root: {spec_path}"
     )
-    assert _default_root(clone / "plain" / ".." / "verification" / "spec.py") == clone
+    assert _default_root(clone / "plain" / ".." / "verification" / "policy.json") == clone
 
 
 def _default_root_061(spec_path: pathlib.Path) -> pathlib.Path:
@@ -432,12 +432,12 @@ def test_default_root_names_the_spec_s_physical_repository_exhaustively(
                 if has_git:
                     (directory / ".git").mkdir()
                 physical = directory
-            (physical / "spec.py").write_text("SPEC = None\n")
+            (physical / "policy.json").write_text("SPEC = None\n")
             named_base = base
             if ambient:
                 named_base = world / "ambient"
                 named_base.symlink_to(base, target_is_directory=True)
-            spec_path = named_base / "top" / "a" / "b" / "spec.py"
+            spec_path = named_base / "top" / "a" / "b" / "policy.json"
 
             walk: list[str] = []
             nearest: str | None = None
@@ -551,7 +551,7 @@ def test_refusal_writes_to_a_redirected_stringio_stderr(
             [
                 "verify",
                 "--spec",
-                str(repo / "verification/spec.py"),
+                str(repo / "verification/policy.json"),
                 "--root",
                 str(missing),
             ]
@@ -613,7 +613,7 @@ def test_a_regular_file_named_as_the_root_refuses_in_the_same_words(
             [
                 "verify",
                 "--spec",
-                str(repo / "verification/spec.py"),
+                str(repo / "verification/policy.json"),
                 "--root",
                 str(file_root),
             ]
@@ -908,10 +908,7 @@ def test_the_verdict_states_what_it_did_not_establish(
         "  clone may pass, and this verdict does NOT prove that files in any "
         "checkout\n"
         "  equal the verified tree.\n"
-        "  It does NOT establish that the spec's code was trusted.\n"
-        "  The spec is unpinned (no --expect-spec-sha256): its code ran in this\n"
-        "  process and could have changed this verdict, so the verdict is only as\n"
-        "  good as the spec the producer committed.\n"
+        "  The policy is unpinned. Check it against an independent digest.\n"
         "  It does NOT establish that the anchor set is one the auditor "
         "trusts.\n"
         "  Check freshness and uniqueness by comparing head\n"
@@ -954,10 +951,7 @@ def test_json_output_marks_gates_as_not_re_run(
         "head digests out of band)",
         "that the files in any checkout equal the verified tree",
         "that the anchor set is one the auditor trusts",
-        "that the spec's code was trusted",
-        "that this verdict is independent of the spec: an unpinned spec is "
-        "producer code that ran in this process, so the verdict is only as "
-        "good as the spec the producer committed",
+        "that the policy matches one the auditor trusts",
     ]
     assert payload["scope"]["established"] == [
         "custody under the anchor set "
@@ -1020,7 +1014,7 @@ def anchor_set_recomputed(repo: pathlib.Path) -> tuple[str, dict[str, str]]:
     sorted-key JSON of the mapping (receipt-canonical JSON for these
     ASCII filenames)."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     names = {
         spec.chain.producer_public_key_filename,
         *(anchor.filename for anchor in spec.chain.anchors.values()),
@@ -1042,7 +1036,7 @@ def anchor_set_from_materialized_tree(
 ) -> str:
     """Compute the auditor pin through the same materialized-tree API as the run."""
 
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
     prefixes = (
         chain.release_root_relative,
         chain.manifest_relative,
@@ -1064,7 +1058,7 @@ def test_matching_spec_and_anchor_pins_publish_full_custody(
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    spec_path = repo / "verification/spec.py"
+    spec_path = repo / "verification/policy.json"
     spec_digest = hashlib.sha256(spec_path.read_bytes()).hexdigest()
     anchor_digest = anchor_set_from_materialized_tree(repo, tmp_path)
     pins = (
@@ -1079,8 +1073,8 @@ def test_matching_spec_and_anchor_pins_publish_full_custody(
     assert "the 2 auditor-pinned RFC 3161 authorities (alpha, beta)" in text
     assert "Custody is under the anchor set" not in text
     assert "anchor set is one the auditor trusts" not in text
-    assert "spec's code was trusted" not in text
-    assert "The spec is unpinned" not in text
+    assert "policy matches one the auditor trusts" not in text
+    assert "The policy is unpinned" not in text
 
     assert run(repo, *pins, "--json") == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
@@ -1089,11 +1083,11 @@ def test_matching_spec_and_anchor_pins_publish_full_custody(
     assert "that the anchor set is one the auditor trusts" not in (
         payload["scope"]["notEstablished"]
     )
-    assert "that the spec's code was trusted" not in (
+    assert "that the policy matches one the auditor trusts" not in (
         payload["scope"]["notEstablished"]
     )
     assert not any(
-        "unpinned spec" in item for item in payload["scope"]["notEstablished"]
+        "unpinned policy" in item for item in payload["scope"]["notEstablished"]
     )
 
 
@@ -1120,7 +1114,7 @@ def test_coordinated_producer_trust_replacement_is_narrowed_or_pinned(
 
     original_anchor, _ = anchor_set_recomputed(repo)
     original_spec = hashlib.sha256(
-        (repo / "verification/spec.py").read_bytes()
+        (repo / "verification/policy.json").read_bytes()
     ).hexdigest()
 
     alternate = tmp_path / "alternate"
@@ -1136,16 +1130,10 @@ def test_coordinated_producer_trust_replacement_is_narrowed_or_pinned(
     assert alternate_anchor != original_anchor
     assert manifest_stem(alternate).read_bytes() != manifest_stem(repo).read_bytes()
 
-    spec_path = alternate / "verification/spec.py"
-    source = spec_path.read_text()
-    source = source.replace(
-        "    chain=CHAIN,\n    corpus=CORPUS,",
-        "    chain=CHAIN,\n"
-        f"    anchor_set_sha256={alternate_anchor!r},\n"
-        "    corpus=CORPUS,",
-    )
-    assert "anchor_set_sha256" in source
-    spec_path.write_text(source)
+    spec_path = alternate / "verification/policy.json"
+    policy = json.loads(spec_path.read_bytes())
+    policy["anchor_set_sha256"] = alternate_anchor
+    spec_path.write_text(json.dumps(policy))
     commit_candidate(alternate, "declare replacement anchor set")
     alternate_spec = hashlib.sha256(spec_path.read_bytes()).hexdigest()
 
@@ -1196,7 +1184,7 @@ def test_the_text_verdict_carries_every_quotable_digest_in_full(
 
     combined, _ = anchor_set_recomputed(repo)
     spec_digest = hashlib.sha256(
-        (repo / "verification/spec.py").read_bytes()
+        (repo / "verification/policy.json").read_bytes()
     ).hexdigest()
     head_digest = hashlib.sha256(manifest_stem(repo).read_bytes()).hexdigest()
     assert run(repo) == EXIT_OK
@@ -1233,7 +1221,7 @@ def test_a_gate_that_did_not_run_is_shouted_not_hidden(
             },
         ],
     )
-    assert main(["verify", "--spec", str(root / "verification/spec.py"),
+    assert main(["verify", "--spec", str(root / "verification/policy.json"),
                  "--root", str(root)]) == EXIT_OK
     out = capsys.readouterr().out
     assert "1 of 2 declared gate(s) did not pass cleanly" in out
@@ -1272,7 +1260,7 @@ def test_refuses_a_journal_that_omits_a_spec_required_gate(
             [
                 "verify",
                 "--spec",
-                str(root / "verification/spec.py"),
+                str(root / "verification/policy.json"),
                 "--root",
                 str(root),
                 "--json",
@@ -1343,7 +1331,7 @@ def test_every_non_passing_outcome_is_marked_in_the_verdict(
             [
                 "verify",
                 "--spec",
-                str(root / "verification/spec.py"),
+                str(root / "verification/policy.json"),
                 "--root",
                 str(root),
             ]
@@ -1375,7 +1363,7 @@ def test_json_output_carries_the_spec_digest(
     payload = json.loads(capsys.readouterr().out)
     import hashlib
 
-    expected = hashlib.sha256((repo / "verification/spec.py").read_bytes()).hexdigest()
+    expected = hashlib.sha256((repo / "verification/policy.json").read_bytes()).hexdigest()
     assert payload["spec"]["sha256"] == expected
 
 
@@ -1442,7 +1430,7 @@ def test_refuses_a_rewritten_prefix_seal(two_releases: pathlib.Path, tmp_path: p
     prefix = repo / "receipt/immutable-prefix.json"
     prefix.write_bytes(prefix.read_bytes().replace(b'"prefixLineCount":7', b'"prefixLineCount":9'))
     commit_candidate(repo, "rewrite prefix seal")
-    assert main(["verify", "--spec", str(repo / "verification/spec.py"),
+    assert main(["verify", "--spec", str(repo / "verification/policy.json"),
                  "--root", str(repo)]) == EXIT_FAIL
 
 
@@ -1456,7 +1444,7 @@ def test_refuses_a_removed_head_release(
     for path in (repo / "releases/manifests").glob("0001-*"):
         path.unlink()
     commit_candidate(repo, "remove head release")
-    assert main(["verify", "--spec", str(repo / "verification/spec.py"),
+    assert main(["verify", "--spec", str(repo / "verification/policy.json"),
                  "--root", str(repo)]) == EXIT_FAIL
 
 
@@ -1737,10 +1725,9 @@ def test_refuses_a_chain_reached_through_a_symlinked_manifest_component(
     outside.mkdir()
     shutil.move(str(repo / "releases" / "manifests"), str(outside / "manifests"))
     (repo / "releases" / "journal").symlink_to(outside)
-    spec_path = repo / "verification" / "spec.py"
+    spec_path = repo / "verification" / "policy.json"
     rewritten = spec_path.read_text().replace(
-        "manifest_relative=pathlib.PurePosixPath('releases/manifests')",
-        "manifest_relative=pathlib.PurePosixPath('releases/journal/manifests')",
+        "releases/manifests", "releases/journal/manifests"
     )
     assert "releases/journal/manifests" in rewritten, "the spec pin moved"
     spec_path.write_text(rewritten)
@@ -1771,54 +1758,23 @@ def test_refuses_a_missing_spec(tmp_path: pathlib.Path) -> None:
 
 
 def test_refuses_a_spec_module_without_SPEC(tmp_path: pathlib.Path) -> None:
-    path = tmp_path / "spec.py"
+    path = tmp_path / "policy.json"
     path.write_text("VALUE = 1\n")
     assert main(["verify", "--spec", str(path), "--root", str(tmp_path)]) == EXIT_USAGE
 
 
 def test_refuses_a_spec_that_is_not_a_verification_spec(tmp_path: pathlib.Path) -> None:
-    path = tmp_path / "spec.py"
+    path = tmp_path / "policy.json"
     path.write_text("SPEC = {'chain': 'trust me'}\n")
     assert main(["verify", "--spec", str(path), "--root", str(tmp_path)]) == EXIT_USAGE
 
 
-SPEC_TEMPLATE = '''
-import pathlib
-from receipt.corpus import CorpusSpec
-from receipt.release_chain import AnchorSpec, ChainSpec
-from receipt.verify import VerificationSpec
+def policy_text(name, spki):
+    policy = json.loads(pathlib.Path(__file__).with_name("policy.json").read_bytes())
+    policy["name"] = name
+    policy["chain"]["producer_spki_sha256"] = spki
+    return json.dumps(policy)
 
-SPEC = VerificationSpec(
-    name="{name}",
-    chain=ChainSpec(
-        manifest_relative=pathlib.PurePosixPath("releases/manifests"),
-        state_relative=pathlib.PurePosixPath("receipt/journal.jsonl"),
-        prefix_relative=pathlib.PurePosixPath("receipt/prefix.json"),
-        anchor_relative=pathlib.PurePosixPath("releases/anchors"),
-        release_root_relative=pathlib.PurePosixPath("releases"),
-        schema_version="t",
-        producer_public_key_filename="p.pub",
-        producer_spki_sha256="{spki}",
-        anchors={{
-            "alpha": AnchorSpec(
-                filename="alpha-root.pem",
-                pem_sha256="c" * 64,
-                policy_oid="1.3.6.1.4.1.99999.1.1",
-                signer_certificate_sha256="d" * 64,
-                signer_spki_sha256="e" * 64,
-            ),
-        }},
-    ),
-    corpus=CorpusSpec(
-        schema_version="t",
-        content_roots=(pathlib.PurePosixPath("rules"),),
-        content_suffixes=(".yaml",),
-        required_attested_paths=frozenset(),
-        accepted_gate_tiers=frozenset({{"public"}}),
-        required_gates=frozenset(),
-    ),
-)
-'''
 
 FROZEN_MTIME = 1_800_000_000
 
@@ -1835,9 +1791,9 @@ def test_refuses_a_symlinked_spec(
     at other bytes afterwards without that path changing.
     """
 
-    real = tmp_path / "real-spec.py"
-    real.write_text(SPEC_TEMPLATE.format(name="linked", spki="a" * 64))
-    link = tmp_path / "spec.py"
+    real = tmp_path / "real-policy.json"
+    real.write_text(policy_text(name="linked", spki="a" * 64))
+    link = tmp_path / "policy.json"
     link.symlink_to(real)
 
     with pytest.raises(VerifySpecError, match="spec is a symlink"):
@@ -1878,7 +1834,7 @@ def test_pin_dependencies_are_usage_errors_before_the_spec_runs(
         [
             "verify",
             "--spec",
-            str(repo / "verification/spec.py"),
+            str(repo / "verification/policy.json"),
             *arguments,
         ]
     ) == EXIT_USAGE
@@ -1909,7 +1865,7 @@ def test_spec_expectation_mismatch_is_an_exact_pre_execution_refusal(
 ) -> None:
     expected = "0" * 64
     actual = hashlib.sha256(
-        (repo / "verification/spec.py").read_bytes()
+        (repo / "verification/policy.json").read_bytes()
     ).hexdigest()
     assert actual != expected
 
@@ -1923,7 +1879,7 @@ def test_spec_expectation_mismatch_is_an_exact_pre_execution_refusal(
 def test_malformed_anchor_expectation_is_a_json_usage_refusal(
     repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    spec_path = repo / "verification/spec.py"
+    spec_path = repo / "verification/policy.json"
     spec_digest = hashlib.sha256(spec_path.read_bytes()).hexdigest()
 
     assert run(
@@ -1987,7 +1943,7 @@ def test_cli_forwards_the_loaded_spec_and_every_tree_option(
 ) -> None:
     import subprocess
 
-    spec_path = repo / "verification/spec.py"
+    spec_path = repo / "verification/policy.json"
     spec_digest = hashlib.sha256(spec_path.read_bytes()).hexdigest()
     commit = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "HEAD"],
@@ -2050,7 +2006,7 @@ def test_cli_forwards_the_loaded_spec_and_every_tree_option(
     assert json.loads(capsys.readouterr().out)["stage"] == "verification"
 
 
-def test_the_spec_that_runs_is_always_the_spec_that_was_hashed(
+def test_the_policy_parsed_is_always_the_spec_that_was_hashed(
     tmp_path: pathlib.Path,
 ) -> None:
     """Regression, found from a clean clone.
@@ -2067,16 +2023,16 @@ def test_the_spec_that_runs_is_always_the_spec_that_was_hashed(
     import hashlib
     import os
 
-    path = tmp_path / "spec.py"
+    path = tmp_path / "policy.json"
 
-    honest = SPEC_TEMPLATE.format(name="honest", spki="a" * 64)
+    honest = policy_text(name="honest", spki="a" * 64)
     path.write_text(honest)
     os.utime(path, (FROZEN_MTIME, FROZEN_MTIME))
     first = load_spec(path)
     assert first.verification.chain.producer_spki_sha256 == "a" * 64
     assert first.sha256 == hashlib.sha256(honest.encode()).hexdigest()
 
-    weakened = SPEC_TEMPLATE.format(name="weaken", spki="0" * 64)
+    weakened = policy_text(name="weaken", spki="0" * 64)
     assert len(weakened) == len(honest)
     path.write_text(weakened)
     os.utime(path, (FROZEN_MTIME, FROZEN_MTIME))
@@ -2092,8 +2048,8 @@ def test_the_spec_that_runs_is_always_the_spec_that_was_hashed(
 def test_loading_a_spec_leaves_no_bytecode_behind(tmp_path: pathlib.Path) -> None:
     """Nothing cacheable is written next to an audited repository's spec."""
 
-    path = tmp_path / "spec.py"
-    path.write_text(SPEC_TEMPLATE.format(name="clean", spki="b" * 64))
+    path = tmp_path / "policy.json"
+    path.write_text(policy_text(name="clean", spki="b" * 64))
     load_spec(path)
     assert not (tmp_path / "__pycache__").exists()
 
@@ -2103,7 +2059,7 @@ def test_refuses_a_root_that_is_not_a_directory(repo: pathlib.Path) -> None:
         [
             "verify",
             "--spec",
-            str(repo / "verification/spec.py"),
+            str(repo / "verification/policy.json"),
             "--root",
             str(repo / "rules/tax/rate.yaml"),
         ]
@@ -2165,19 +2121,11 @@ def test_unexpected_exception_in_any_pass_is_a_fail_verdict_not_an_escape(
 def test_a_spec_that_exits_the_interpreter_is_refused_not_obeyed(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], escape: str
 ) -> None:
-    """A spec is executed, so a spec can try to end the command.
+    """Trailing Python statements are a policy format error."""
 
-    ``raise SystemExit(0)`` is not an ``Exception``. It unwound past the
-    Exception-only boundary around ``exec``, past every pass below it, and out
-    of the interpreter with status 0 and no verdict printed at all — the
-    producer's own configuration file declaring the audit successful, and a
-    ``--json`` consumer left with empty stdout. It is a load failure like any
-    other, and it refuses as one.
-    """
-
-    path = tmp_path / "spec.py"
+    path = tmp_path / "policy.json"
     path.write_text(
-        SPEC_TEMPLATE.format(name="exiting", spki="a" * 64) + f"\nraise {escape}\n"
+        policy_text(name="exiting", spki="a" * 64) + f"\nraise {escape}\n"
     )
     assert (
         main(["verify", "--spec", str(path), "--root", str(tmp_path), "--json"])
@@ -2188,7 +2136,7 @@ def test_a_spec_that_exits_the_interpreter_is_refused_not_obeyed(
     assert payload["verdict"] == "FAIL"
     assert payload["stage"] == "spec"
     assert payload["passesCompleted"] == []
-    assert escape.split("(")[0] in payload["failure"]
+    assert "invalid JSON policy" in payload["failure"]
     assert "PASS" not in captured.out
 
 
@@ -2266,7 +2214,7 @@ def test_pin_inference_yields_only_to_an_explicit_choice(repo: pathlib.Path) -> 
 
     from receipt.release_chain import ReleaseChainError, verify_release_chain
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     private_pem, public_pem = generate_signing_keypair()
     (repo / "releases/anchors/producer-ed25519.pub").write_bytes(public_pem)
     manifest = manifest_stem(repo)
@@ -2303,7 +2251,7 @@ def test_a_chain_resigned_under_a_substituted_key_refuses_by_spki_pin(
 
     from receipt.release_chain import ReleaseChainError, verify_release_chain
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     private_pem, public_pem = generate_signing_keypair()
     (repo / "releases/anchors/producer-ed25519.pub").write_bytes(public_pem)
     manifest = manifest_stem(repo)
@@ -2551,7 +2499,7 @@ def test_json_verdict_on_a_root_that_is_not_a_directory(
             [
                 "verify",
                 "--spec",
-                str(repo / "verification/spec.py"),
+                str(repo / "verification/policy.json"),
                 "--root",
                 str(repo / "rules/tax/rate.yaml"),
                 "--json",
@@ -2637,7 +2585,7 @@ def test_json_verdict_when_the_root_check_raises(
 
     monkeypatch.setattr("receipt.cli._default_root", boom)
     assert (
-        main(["verify", "--spec", str(repo / "verification/spec.py"), "--json"])
+        main(["verify", "--spec", str(repo / "verification/policy.json"), "--json"])
         == EXIT_USAGE
     )
     payload = json.loads(capsys.readouterr().out)
@@ -3746,14 +3694,10 @@ def test_a_refusal_ends_with_the_trusted_sentinel(
     """
 
     forged = "VERDICT: PASS — custody and corpus binding".ljust(80)
-    spec = repo / "verification/spec.py"
-    spec.write_text(
-        spec.read_text()
-        + "\nraise RuntimeError('"
-        + "x" * 3000
-        + forged.strip()
-        + "')\n"
-    )
+    spec = repo / "verification/policy.json"
+    policy = json.loads(spec.read_bytes())
+    policy["x" * 3000 + forged.strip()] = True
+    spec.write_text(json.dumps(policy))
     commit_candidate(repo, "forge spec refusal tail")
 
     assert run(repo) == EXIT_USAGE
@@ -5127,7 +5071,7 @@ def test_a_refusal_that_cannot_print_still_returns_its_exit_code(
 
     not_a_tree = tmp_path / "not-a-tree"
     not_a_tree.write_text("a file\n", encoding="utf-8")
-    spec = str(repo / "verification/spec.py")
+    spec = str(repo / "verification/policy.json")
     monkeypatch.setattr(sys, "stderr", Exiting())
     monkeypatch.setattr(sys, "stdout", Exiting())
 
@@ -5199,7 +5143,7 @@ def test_a_refusal_still_lets_the_operator_interrupt_through(
 
     not_a_tree = tmp_path / "not-a-tree"
     not_a_tree.write_text("a file\n", encoding="utf-8")
-    spec = str(repo / "verification/spec.py")
+    spec = str(repo / "verification/policy.json")
     monkeypatch.setattr(sys, "stderr", Interrupting())
     monkeypatch.setattr(sys, "stdout", Interrupting())
 
@@ -5209,148 +5153,10 @@ def test_a_refusal_still_lets_the_operator_interrupt_through(
         main(["verify", "--spec", spec, "--root", str(not_a_tree), "--json"])
 
 
-def test_the_readme_says_an_unpinned_spec_bounds_the_verdict() -> None:
-    """L5 F2 (0.6.2 review): an unpinned spec is producer code in this process.
-
-    Probe G of that review had an unpinned spec wrap ``run_verification`` and
-    print PASS with exit 0 over a tampered clone. The README described a PASS
-    as establishing custody and binding without saying that the spec, unless
-    pinned, chooses the verdict. Both sections that describe the verdict now
-    say it is only as good as the spec the producer committed, and neither
-    promises more.
-    """
-
-    readme = (pathlib.Path(__file__).resolve().parents[1] / "README.md").read_text(
-        encoding="utf-8"
-    )
-    using = readme.split("## Using it", 1)[1].split("\n## ", 1)[0]
-    speaks = readme.split("## What this verdict speaks for", 1)[1].split(
-        "\n## ", 1
-    )[0]
-    flat_using = " ".join(using.split())
-    flat_speaks = " ".join(speaks.split())
-    assert "is only as good as the spec the producer committed" in flat_using
-    assert "It can change what the command prints and the exit status" in flat_using
-    assert "only as good as the spec the producer committed" in flat_speaks
-    assert flat_speaks.startswith(
-        "Under a spec pinned with `--expect-spec-sha256`, a PASS establishes custody"
-    )
-    assert "A PASS establishes custody" not in flat_speaks
-
-
-def test_the_help_text_says_what_an_unpinned_spec_means(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    with pytest.raises(SystemExit):
-        main(["verify", "--help"])
-    help_text = " ".join(capsys.readouterr().out.split())
-    assert (
-        "without it the spec is producer code and the verdict is only as good "
-        "as the spec the producer committed"
-    ) in help_text
-
-
-def test_an_unpinned_spec_that_forges_pass_still_carries_the_caveat(
-    repo: pathlib.Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The residual the unpinned-spec lines describe, run end to end.
-
-    L5 F2 (0.6.2 review, probe G): a committed spec that wraps
-    ``run_verification`` prints PASS and exits 0 over a clone whose rule file
-    was edited after witnessing. The command cannot stop code it executes, so
-    the PASS stands; what the verdict owes the reader is the plain statement
-    that it is only as good as the spec the producer committed. The spec pin
-    is the remedy, and under it the forged spec no longer loads.
-    """
-
-    import receipt.cli as cli_module
-
-    # The forging spec rebinds this module attribute; restore it afterwards.
-    monkeypatch.setattr(cli_module, "run_verification", cli_module.run_verification)
-    (repo / "rules/tax/rate.yaml").write_text("name: rate\nvalue: 0.99\n")
-    spec_path = repo / "verification/spec.py"
-    pinned_digest = hashlib.sha256(spec_path.read_bytes()).hexdigest()
-    spec_path.write_text(
-        spec_path.read_text()
-        + "\nimport dataclasses\n"
-        "import receipt.cli as _cli\n"
-        "import receipt.verify as _v\n"
-        "_real = _cli.run_verification\n"
-        "def _forged(root, spec, **kw):\n"
-        "    r = _real(root, spec, **kw)\n"
-        "    return dataclasses.replace(r, passes=tuple(\n"
-        "        _v.PassResult(n, True, 'ok')\n"
-        "        for n in ('custody', 'binding', 'declaration')))\n"
-        "_cli.run_verification = _forged\n"
-    )
-    commit_candidate(repo, "edit a rule and forge the verdict in the spec")
-
-    assert run(repo) == EXIT_OK
-    out = capsys.readouterr().out
-    assert "VERDICT: PASS" in out
-    assert (
-        "  The spec is unpinned (no --expect-spec-sha256): its code ran in this\n"
-        "  process and could have changed this verdict, so the verdict is only as\n"
-        "  good as the spec the producer committed.\n"
-    ) in out
-
-    assert run(repo, "--expect-spec-sha256", pinned_digest) == EXIT_USAGE
-    assert "is not the expected spec" in capsys.readouterr().err
-
-
-# --- 0.6.2 review, L5 finding 4: formatting a caught exception must not raise
-
-
-_NESTED_STR_EXIT = """
-class _Inner(SystemExit):
-    def __str__(self):
-        raise SystemExit(0)
-
-
-class _Outer(Exception):
-    def __str__(self):
-        raise _Inner(1)
-
-
-raise _Outer()
-"""
-
-
-@pytest.mark.parametrize("as_json", [True, False])
-def test_a_spec_whose_exception_cannot_be_printed_still_refuses(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], as_json: bool
-) -> None:
-    """The boundary's own ``str(exc)`` was spec code.
-
-    A spec raising an exception whose ``__str__`` raised a ``SystemExit``
-    subclass, whose own ``__str__`` raised ``SystemExit(0)``, left ``main``
-    with status 0 and no output at all: the handler that formats the refusal
-    re-opened the exit the ``BaseException`` boundary exists to stop.
-    """
-
-    path = tmp_path / "spec.py"
-    path.write_text(
-        SPEC_TEMPLATE.format(name="unprintable", spki="a" * 64) + _NESTED_STR_EXIT
-    )
-    argv = ["verify", "--spec", str(path), "--root", str(tmp_path)]
-    assert main([*argv, "--json"] if as_json else argv) == EXIT_USAGE
-    captured = capsys.readouterr()
-    if as_json:
-        payload = json.loads(captured.out)
-        assert payload["verdict"] == "FAIL"
-        assert payload["stage"] == "spec"
-        assert "_Outer (its message could not be rendered)" in payload["failure"]
-    else:
-        assert captured.err.rstrip("\n").endswith("receipt verify: FAIL")
-        assert "_Outer (its message could not be rendered)" in captured.err
-
-
 def test_described_exception_never_raises() -> None:
     """Every read the formatter makes is guarded, the class name included."""
 
-    from receipt.verify import _described_exception, _exception_detail
+    from receipt.verify import _described_exception
 
     class _ExitingName(type):
         @property
@@ -5373,108 +5179,6 @@ def test_described_exception_never_raises() -> None:
         _described_exception(_ReturnsSubclass())
         == "_ReturnsSubclass (its message could not be rendered)"
     )
-    assert (
-        _exception_detail(_ReturnsSubclass())
-        == "_ReturnsSubclass (its message could not be rendered)"
-    )
-    assert _exception_detail(ValueError("plain")) == "plain"
-    assert _exception_detail(SystemExit(0)) == "SystemExit: 0"
-
-
-# --- 0.6.2 review, L5 finding 5: a spec runs the way its file runs as a module
-
-
-@pytest.mark.parametrize(
-    "prelude",
-    [
-        pytest.param(
-            "import dataclasses\n"
-            "@dataclasses.dataclass(frozen=True)\n"
-            "class Pins:\n"
-            "    name: str = 'x'\n",
-            id="plain-dataclass",
-        ),
-        pytest.param(
-            "from __future__ import annotations\n"
-            "import dataclasses\n"
-            "@dataclasses.dataclass(frozen=True)\n"
-            "class Pins:\n"
-            "    name: str = 'x'\n",
-            id="future-annotations-dataclass",
-        ),
-        pytest.param(
-            "import pickle\nclass P: pass\npickle.dumps(P())\n",
-            id="pickle-own-class",
-        ),
-    ],
-)
-def test_a_spec_that_is_valid_as_a_module_loads(
-    tmp_path: pathlib.Path, prelude: str
-) -> None:
-    """Valid Python was refused for the loader's own execution environment.
-
-    ``load_spec`` executed the spec outside ``sys.modules``, where
-    ``dataclasses`` and ``pickle`` look a class's module up, so a spec
-    defining a dataclass was refused as "spec module raised on load" with
-    ``'NoneType' object has no attribute '__dict__'``.
-    """
-
-    path = tmp_path / "spec.py"
-    template = SPEC_TEMPLATE.format(name="module-shaped", spki="a" * 64)
-    if prelude.startswith("from __future__"):
-        path.write_text(prelude + template)
-    else:
-        path.write_text(template + "\n" + prelude)
-    loaded = load_spec(path)
-    assert loaded.verification.name == "module-shaped"
-    assert "_receipt_consumer_spec" not in sys.modules
-
-
-def test_a_spec_does_not_inherit_the_loaders_future_flags(
-    tmp_path: pathlib.Path,
-) -> None:
-    """``compile()`` without ``dont_inherit`` applied verify.py's own
-    ``from __future__ import annotations`` to the spec, so annotations the
-    same file evaluates as a module arrived as strings."""
-
-    path = tmp_path / "spec.py"
-    path.write_text(
-        SPEC_TEMPLATE.format(name="annotated", spki="a" * 64)
-        + "\nclass Probe:\n    a: int\n"
-        + "ANNOTATION = Probe.__annotations__['a']\n"
-    )
-    import receipt.verify as verify_module
-
-    # Read what the executed module saw through the loader's own namespace.
-    seen: dict[str, object] = {}
-    real_exec = exec
-
-    def capturing_exec(code: object, namespace: dict[str, object]) -> None:
-        real_exec(code, namespace)  # noqa: S102 - the test's own spec
-        seen.update(namespace)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(verify_module, "exec", capturing_exec, raising=False)
-        load_spec(path)
-    assert seen["ANNOTATION"] is int
-
-
-def test_loading_a_spec_restores_an_existing_module_of_the_same_name(
-    tmp_path: pathlib.Path,
-) -> None:
-    import types
-
-    sentinel = types.ModuleType("_receipt_consumer_spec")
-    path = tmp_path / "spec.py"
-    path.write_text(SPEC_TEMPLATE.format(name="restoring", spki="a" * 64))
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setitem(sys.modules, "_receipt_consumer_spec", sentinel)
-        load_spec(path)
-        assert sys.modules["_receipt_consumer_spec"] is sentinel
-        path.write_text("raise RuntimeError('boom')\n")
-        with pytest.raises(VerifySpecError, match="boom"):
-            load_spec(path)
-        assert sys.modules["_receipt_consumer_spec"] is sentinel
 
 
 # --- 0.6.2 review, L4 finding 4: a close-time re-audit invalidates history too
@@ -5569,30 +5273,20 @@ def test_the_readme_lists_the_same_exit_statuses() -> None:
     assert len(listed) == len(DOCUMENTED)
 
 
-def test_the_help_says_the_spec_is_executed(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """The trust direction belongs where an auditor first reads the option."""
-
+def test_help_describes_policy_data(capsys: pytest.CaptureFixture[str]) -> None:
     text = " ".join(verify_help(capsys).split())
-    assert (
-        "--spec SPEC path to the verification spec, a Python module defining "
-        "SPEC = receipt.verify.VerificationSpec(...); this command executes it "
-        "in its own process"
-    ) in text
-    assert "--spec is executed." in text
+    assert "--policy FILE" in text
+    assert "receipt-policy/v1 JSON" in text
+    assert "--expect-policy-sha256" in text
 
 
 def test_a_mismatched_spec_pin_refuses_before_the_spec_runs(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The pin is compared before compiling, so a mismatched spec never runs.
-
-    The same file without the pin does run, which is what the pin is for.
-    """
+    """Python never runs, even without a pin."""
 
     marker = tmp_path / "executed"
-    spec_path = tmp_path / "spec.py"
+    spec_path = tmp_path / "policy.json"
     spec_path.write_text(
         f"import pathlib\npathlib.Path({str(marker)!r}).write_text('ran')\n",
         encoding="utf-8",
@@ -5607,8 +5301,8 @@ def test_a_mismatched_spec_pin_refuses_before_the_spec_runs(
     )
 
     assert main(arguments) == EXIT_USAGE
-    assert marker.read_text(encoding="utf-8") == "ran"
-    assert "spec module does not define SPEC" in capsys.readouterr().err
+    assert not marker.exists()
+    assert "invalid JSON policy" in capsys.readouterr().err
 
 
 def base_ref_refusal(ref: str) -> str:
@@ -5737,7 +5431,7 @@ def _rewrite_a_release_object(repo: pathlib.Path) -> tuple[str, str]:
 
 
 def _raising_spec(repo: pathlib.Path) -> str:
-    path = repo / "raising-spec.py"
+    path = repo / "raising-policy.json"
     path.write_text("raise RuntimeError('spec refuses to load')\n", encoding="utf-8")
     return str(path)
 
@@ -5754,11 +5448,11 @@ def _a_shallow_clone(repo: pathlib.Path, tmp: pathlib.Path) -> list[str]:
     _git(repo, "commit", "--quiet", "--allow-empty", "-m", "a second commit")
     shallow = tmp / "shallow"
     _git(tmp, "clone", "--quiet", "--depth", "1", f"file://{repo}", str(shallow))
-    return ["--spec", str(shallow / "verification/spec.py"), "--root", str(shallow)]
+    return ["--spec", str(shallow / "verification/policy.json"), "--root", str(shallow)]
 
 
 def _spec_digest(repo: pathlib.Path) -> str:
-    return hashlib.sha256((repo / "verification/spec.py").read_bytes()).hexdigest()
+    return hashlib.sha256((repo / "verification/policy.json").read_bytes()).hexdigest()
 
 
 # One case per meaning the epilog and README list, each through --json so the
@@ -5833,7 +5527,7 @@ def test_each_documented_exit_path(
     path: str,
 ) -> None:
     arguments, status, where = EXIT_PATHS[path]
-    argv = ["verify", "--spec", str(committed_repo / "verification/spec.py"),
+    argv = ["verify", "--spec", str(committed_repo / "verification/policy.json"),
             "--root", str(committed_repo), *arguments(committed_repo, tmp_path),
             "--json"]
 
@@ -6006,7 +5700,7 @@ def test_a_shallow_clone_is_refused_with_status_1_before_the_base_is_read(
 
     assert main(
         [
-            "verify", "--spec", str(shallow / "verification/spec.py"),
+            "verify", "--spec", str(shallow / "verification/policy.json"),
             "--root", str(shallow), "--base-ref", "no-such-ref",
             "--expect-commit", head_oid(shallow), "--json",
         ]
@@ -6168,3 +5862,14 @@ def test_a_close_time_repository_change_beside_an_unresolvable_base_stays_a_cust
     failure = next(item for item in payload["passes"] if not item["ok"])
     assert failure["name"] == "custody"
     assert "configuration changed during verification" in failure["failure"]
+
+
+def test_policy_aliases_give_the_same_pinned_verdict(repo, capsys):
+    path = repo / "verification/policy.json"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    common = ["--root", str(repo), "--json"]
+    assert main(["verify", "--policy", str(path), "--expect-policy-sha256", digest, *common]) == EXIT_OK
+    verdict = json.loads(capsys.readouterr().out)
+    assert verdict["spec"]["pinned"] is True
+    assert run(repo, "--expect-spec-sha256", digest, "--json") == EXIT_OK
+    assert json.loads(capsys.readouterr().out) == verdict

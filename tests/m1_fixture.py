@@ -127,8 +127,8 @@ class SignedRepo(RawRepo):
         super().__init__(root)
         self.base = self.commit(inputs)
         self.git("update-ref", "HEAD", self.base)
-        self.source = (root / "verification/spec.py").read_text()
-        self.loaded = load_spec(root / "verification/spec.py")
+        self.source = (root / "verification/policy.json").read_text()
+        self.loaded = load_spec(root / "verification/policy.json")
         self.chain = self.loaded.verification.chain
         self.corpus = self.loaded.verification.corpus
         self.journal = (root / JOURNAL_RELATIVE).read_bytes()
@@ -158,13 +158,12 @@ class SignedRepo(RawRepo):
 
     def cli(self, commit, destination, *, repertoire="portable", yml=False,
             base=None):
-        specfile = destination / "probe-spec.py"
-        specfile.write_text(self.source + (
-            "\nimport dataclasses\n"
-            f"SPEC=dataclasses.replace(SPEC, chain=dataclasses.replace(CHAIN, name_repertoire={repertoire!r}), "
-            f"corpus=dataclasses.replace(CORPUS, name_repertoire={repertoire!r}"
-            + (", content_suffixes=('.yaml', '.yml')" if yml else "") + "))\n"
-        ))
+        specfile = destination / "policy.json"
+        policy = json.loads(self.source)
+        policy["chain"]["name_repertoire"] = policy["corpus"]["name_repertoire"] = repertoire
+        if yml:
+            policy["corpus"]["content_suffixes"].append(".yml")
+        specfile.write_text(json.dumps(policy))
         command = [sys.executable, "-m", "receipt.cli", "verify", "--spec",
                    str(specfile), "--root", str(self.root), "--commit", commit, "--json"]
         if base:

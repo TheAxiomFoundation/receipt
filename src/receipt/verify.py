@@ -36,20 +36,15 @@ interrupted the run, and that is not a verdict about the corpus.
 
 from __future__ import annotations
 
-import codecs
 import hashlib
-import io
-import marshal
 import pathlib
-import sys
 import tempfile
-import tokenize
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from receipt import __version__, snapshot as snapshot_module
+from receipt import __version__, _bounded_json, snapshot as snapshot_module
 from receipt.protected_tree import POLICY_VERSION, ProtectionPlan, TreePolicy, classify_mode, attribute_error
 from receipt.corpus import (
     CI_ATTESTED_TIER,
@@ -60,11 +55,14 @@ from receipt.corpus import (
     CorpusSpec,
     CorpusVerification,
     MAX_JOURNAL_BYTES,
+    MAX_JOURNAL_ROWS,
     verify_corpus_binding,
     verify_declarations,
 )
 from receipt.release_chain import (
+    AnchorSpec,
     ChainSpec,
+    PinnedSigner,
     ChainVerification,
     ReleaseChainError,
     _normalized_spec,
@@ -99,112 +97,10 @@ def _custody_state_error(finding) -> ReleaseChainError:
     return ReleaseChainError(f"state file is not a regular file: {finding.path}")
 
 
-def _declared_source_encoding(source: bytes) -> str | None:
-    """Return the source codec reported by :func:`tokenize.detect_encoding`.
-
-    CPython's compiler translates ``\r\n`` and a lone ``\r`` to ``\n``
-    before looking for a PEP 263 declaration on the first two lines, so the
-    detection reader does the same. Read the original header first because
-    replacing bytes can break a valid multibyte sequence. If detection raises
-    ``SyntaxError``, retry with ASCII ``?`` for each malformed UTF-8 byte that
-    could hide the declaration (#111). The retry is for diagnosis only.
-    Compilation and UTF-8 validation use the original bytes. Return ``None``
-    if both reads raise ``SyntaxError``.
-    """
-
-    translated = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-    lines = io.BytesIO(translated)
-
-    try:
-        encoding, _lines = tokenize.detect_encoding(lines.readline)
-    except SyntaxError:
-        lines.seek(0)
-
-        def read_replaced_line() -> bytes:
-            return lines.readline().decode("utf-8", "surrogateescape").encode(
-                "utf-8", "replace"
-            )
-
-        try:
-            encoding, _lines = tokenize.detect_encoding(read_replaced_line)
-        except SyntaxError:
-            return None
-    return codecs.lookup(encoding).name
-
-
-#: The lone surrogates ``surrogateescape`` decodes bytes 0x80-0xFF to.
-_ESCAPED_BYTES = range(0xDC80, 0xDD00)
-
-
-def _utf8_error_in_comments_alone(source: bytes) -> UnicodeDecodeError | None:
-    """The UTF-8 error of a spec whose only non-UTF-8 bytes are in comments.
-
-    Up to 3.13 the compiler skipped comment bytes, so such a spec compiled
-    and ``load_spec`` refused it afterwards as not valid UTF-8. From 3.14 the
-    compiler refuses those bytes itself, so the same file was refused as
-    "raised on load" instead (#109). This decides the case without asking how
-    the running compiler reads comments: each byte that is not UTF-8 becomes
-    one character the source does not otherwise hold, and that text must
-    compile, under no codec declaration but UTF-8, with every such character
-    inside a comment token. Anything else returns ``None`` and is left to the
-    compiler, whose refusal keeps its own text: valid UTF-8; a declaration of
-    another codec or of one the compiler refuses; a non-UTF-8 byte in code or
-    in a string; another syntax error.
-    """
-
-    try:
-        source.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        error = exc
-    else:
-        return None
-    # Line ends as the compiler reads them (see _declared_source_encoding).
-    text = (
-        source.decode("utf-8-sig", "surrogateescape")
-        .replace("\r\n", "\n")
-        .replace("\r", "\n")
-    )
-    present = set(text)
-    private_use = (
-        range(0xE000, 0xF900),
-        range(0xF0000, 0xFFFFE),
-        range(0x100000, 0x10FFFE),
-    )
-    marker = next(
-        (
-            char
-            for plane in private_use
-            for char in map(chr, plane)
-            if char not in present
-        ),
-        None,
-    )
-    if marker is None:
-        return None
-    marked = text.translate(dict.fromkeys(_ESCAPED_BYTES, marker))
-    try:
-        encoding, _lines = tokenize.detect_encoding(
-            io.BytesIO(marked.encode("utf-8")).readline
-        )
-        if codecs.lookup(encoding).name not in ("utf-8", "utf-8-sig"):
-            return None
-        compile(marked, "<spec>", "exec", dont_inherit=True)
-        in_comments = sum(
-            token.string.count(marker)
-            for token in tokenize.generate_tokens(io.StringIO(marked).readline)
-            if token.type == tokenize.COMMENT
-        )
-    except Exception:  # noqa: BLE001 - what this cannot read, the compiler refuses
-        return None
-    return error if in_comments == marked.count(marker) else None
-
-
 def _exception_name(exc: BaseException) -> str:
     """The exception's class name, or a fixed word if reading it raises.
 
-    A spec can define the exception it raises, and a metaclass can make even
-    ``type(exc).__name__`` run spec code. Nothing read here may raise past a
-    fail-closed boundary, so every failure to read it falls back.
+    Library callers can supply exceptions whose class names raise.
     """
 
     try:
@@ -250,22 +146,6 @@ def _described_exception(exc: BaseException) -> str:
     return f"{name}: {message}"
 
 
-def _exception_detail(exc: BaseException) -> str:
-    """Quote a failure, naming anything that is not an ordinary exception.
-
-    ``str(SystemExit(0))`` is the bare string ``"0"``, which inside a refusal
-    reads as a stray token rather than as a spec that tried to exit the
-    interpreter. Ordinary exceptions already carry their own message and are
-    quoted unchanged. Both reads are guarded (see :func:`_exception_message`).
-    """
-
-    if issubclass(type(exc), Exception):
-        message = _exception_message(exc)
-        if message is not None:
-            return message
-    return _described_exception(exc)
-
-
 #: The passes a PASS verdict is made of. A verdict is a claim about custody,
 #: binding, and declaration; a result missing any of them has no verdict to
 #: report, whatever else it recorded. Named here so ``ok`` states the
@@ -287,10 +167,7 @@ _PASS_CLAIMS = {
 class VerificationSpec:
     """Everything one loaded verification policy binds, in one object.
 
-    A repository publishes exactly one of these in a short module of constants.
-    It is the whole configured trust surface: there is nowhere else for an
-    anchor to hide. An auditor makes it trusted by reviewing and pinning the
-    module's source digest before execution.
+    An auditor can pin the SHA-256 digest of the JSON policy file.
     """
 
     name: str
@@ -326,11 +203,11 @@ class VerificationSpec:
 
 @dataclass(frozen=True, init=False)
 class LoadedSpec:
-    """A validated spec together with the exact source bytes that selected it.
+    """A validated spec together with the digest of the policy bytes that selected it.
 
     Instances come only from :func:`load_spec`: accepting arbitrary caller-built
     instances would let ``pinned=True`` become an assertion instead of evidence
-    that this loader compared the source digest before executing the spec.
+    that this loader compared the policy digest before parsing the data.
     """
 
     verification: VerificationSpec
@@ -445,64 +322,126 @@ class VerifyResult:
         return dict(self.chain.head.receipt_times)
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate field {key!r}")
+        result[key] = value
+    return result
+
+
+def _fields(
+    obj: Any, label: str, required: str, optional: str = ""
+) -> dict[str, Any]:
+    if type(obj) is not dict:
+        raise ValueError(f"{label} must be an object")
+    missing = set(required.split()) - obj.keys()
+    extra = obj.keys() - set(required.split()) - set(optional.split())
+    if missing:
+        raise ValueError(f"missing {label} field {min(missing)!r}")
+    if extra:
+        raise ValueError(f"unknown {label} field {min(extra)!r}")
+    return obj
+
+
+def _text(value: Any, label: str) -> str:
+    if type(value) is not str or not value or "\0" in value:
+        raise ValueError(f"{label} must be a nonempty string without NUL")
+    value.encode("utf-8")  # Reject lone surrogates from JSON escapes.
+    return value
+
+
+def _path(value: Any) -> pathlib.PurePosixPath:
+    path = pathlib.PurePosixPath(_text(value, "path"))
+    if path.as_posix() != value:
+        raise ValueError(f"expected a normalized POSIX path, found {value!r}")
+    return path
+
+
+def _strings(obj: dict[str, Any], key: str) -> tuple[str, ...]:
+    items = obj[key]
+    if type(items) is not list:
+        raise ValueError(f"{key} must be an array")
+    values = tuple(_text(item, key) for item in items)
+    if len(set(values)) != len(values):
+        raise ValueError(f"{key} contains a duplicate")
+    return values
+
+
+def _anchor(value: Any) -> AnchorSpec:
+    obj = _fields(
+        value, "anchor",
+        "filename pem_sha256 policy_oid signer_certificate_sha256 signer_spki_sha256",
+        "additional_signers",
+    )
+    signers = obj.pop("additional_signers", [])
+    if type(signers) is not list:
+        raise ValueError("additional_signers must be an array")
+    return AnchorSpec(
+        **{key: _text(item, key) for key, item in obj.items()},
+        additional_signers=tuple(
+            PinnedSigner(**_fields(item, "signer", "certificate_sha256 spki_sha256"))
+            for item in signers
+        ),
+    )
+
+
+def _parse_policy(source: bytes) -> VerificationSpec:
+    """Decode one closed, versioned data format. Constructors check domain rules."""
+    policy = _fields(
+        _bounded_json.loads(source.decode("utf-8"), object_pairs_hook=_unique_fields),
+        "policy", "schema name chain corpus", "anchor_set_sha256",
+    )
+    if policy["schema"] != "receipt-policy/v1":
+        raise ValueError("expected schema receipt-policy/v1")
+    chain = _fields(
+        policy["chain"], "chain",
+        "manifest_relative state_relative prefix_relative anchor_relative "
+        "release_root_relative schema_version producer_public_key_filename "
+        "producer_spki_sha256 anchors", "name_repertoire",
+    )
+    anchors = chain.pop("anchors")
+    if type(anchors) is not dict:
+        raise ValueError("anchors must be an object")
+    chain_spec = ChainSpec(
+        **{key: _path(value) if key.endswith("_relative") else _text(value, key)
+           for key, value in chain.items()},
+        anchors={_text(name, "authority"): _anchor(item) for name, item in anchors.items()},
+    )
+    corpus = _fields(
+        policy["corpus"], "corpus",
+        "schema_version content_roots content_suffixes required_attested_paths "
+        "accepted_gate_tiers required_gates", "name_repertoire journal_row_capacity",
+    )
+    corpus_spec = CorpusSpec(
+        schema_version=_text(corpus["schema_version"], "schema_version"),
+        content_roots=tuple(_path(p) for p in _strings(corpus, "content_roots")),
+        content_suffixes=_strings(corpus, "content_suffixes"),
+        required_attested_paths=frozenset(_strings(corpus, "required_attested_paths")),
+        accepted_gate_tiers=frozenset(_strings(corpus, "accepted_gate_tiers")),
+        required_gates=frozenset(_strings(corpus, "required_gates")),
+        name_repertoire=corpus.get("name_repertoire", "portable"),
+        journal_row_capacity=corpus.get("journal_row_capacity", MAX_JOURNAL_ROWS),
+    )
+    return VerificationSpec(
+        name=_text(policy["name"], "name"),
+        chain=chain_spec,
+        corpus=corpus_spec,
+        anchor_set_sha256=(
+            _text(policy["anchor_set_sha256"], "anchor_set_sha256")
+            if "anchor_set_sha256" in policy else None
+        ),
+    )
+
+
+MAX_POLICY_BYTES = 1024 * 1024
+
+
 def load_spec(
     spec_path: pathlib.Path, *, expect_sha256: str | None = None
 ) -> LoadedSpec:
-    """Load a consumer spec, optionally requiring its exact source digest.
-
-    The spec is Python because the package's trust anchors are Python objects;
-    it is expected to be a short module of constants. Executing it is a
-    deliberate part of the model — an auditor is verifying a repository they
-    have already cloned, and the spec's own SHA-256 is returned so the exact
-    configuration a verdict was produced under can be quoted and re-pinned.
-
-    Trust direction, stated plainly: a spec committed in the *producer's*
-    repository is the producer's proposal, not the auditor's trust root.
-    Verified against a producer-shipped spec as found, a verdict is only as
-    good as that spec: its code runs in this process, so it can change what
-    the verdict reports and the command's exit status. For independent
-    custody the auditor reads the spec once, out of band, and pins it — at
-    minimum the ``spec_sha256`` this function returns — in the auditor's own
-    records, after which every later verdict is against anchors the producer
-    cannot silently swap. Reading the spec is part of that one-time review;
-    a future inert, schema-validated spec format would remove even the need to
-    execute it, and is tracked as follow-up work.
-
-    The path's final component is required to be a regular file, not a
-    symlink to one, checked as supplied rather than after resolution: a link
-    can be repointed at other bytes without the path the auditor pinned
-    changing at all. Parent components are not walked. An absolute path
-    legitimately crosses ambient links (``/tmp`` on macOS), and the
-    component walk the anchor check does runs under a resolved root, which a
-    spec path does not have; a symlinked parent of the spec is therefore not
-    caught here, and the same final-component rule governs every other read
-    in the package.
-
-    The source is read once and compiled from those exact bytes, deliberately
-    bypassing the import system. Going through ``importlib`` would consult
-    ``__pycache__``, whose staleness check is (source mtime, source size) at
-    one-second granularity — so an edited spec restored within the same second,
-    to a file of the same length, keeps executing the edited bytecode. The
-    digest reported beside the verdict would then describe a file that was not
-    the one used to verify. Compiling the hashed bytes makes the two identical
-    by construction. When ``expect_sha256`` is supplied, its comparison happens
-    immediately after hashing and before either compiling or executing those
-    bytes; a mismatched spec therefore has no opportunity to run.
-
-    The bytes must also be the UTF-8 text a reviewer reads: a PEP 263
-    declaration of any other source encoding is refused, as are bytes that
-    are not valid UTF-8. The program executed is the one that text compiles
-    to, so no declaration can turn what reads as a comment into code.
-    Byte-compilation errors retain their original refusal; an encoding refusal
-    precedes execution errors, a missing
-    SPEC, or a SPEC of the wrong type, without executing the module. One
-    encoding refusal precedes compilation: a spec whose only non-UTF-8 bytes
-    are in comments, and which otherwise compiles, is refused as not valid
-    UTF-8 before its bytes are compiled, so it gets that refusal on every
-    interpreter, whether or not the running compiler reads comment bytes.
-    """
-
-    import types
+    """Read a UTF-8 JSON policy once. Compare any pin before parsing."""
 
     if expect_sha256 is not None and (
         type(expect_sha256) is not str
@@ -522,7 +461,6 @@ def load_spec(
     # thing an auditor pins: they read the spec out of band and record its
     # digest against a path, and the link can be repointed at other bytes
     # afterwards without that path changing at all.
-    # M1 record, executable-spec paragraph: physical user input is outside the Git tree.
     if spec_path.is_symlink():
         raise VerifySpecError(
             f"spec is a symlink; supply the regular file's path: {spec_path}"
@@ -530,119 +468,20 @@ def load_spec(
     spec_path = spec_path.resolve()
     if spec_path.is_symlink() or not spec_path.is_file():
         raise VerifySpecError(f"spec is missing or not a regular file: {spec_path}")
-    source = spec_path.read_bytes()
+    with spec_path.open("rb") as stream:
+        source = stream.read(MAX_POLICY_BYTES + 1)
+    if len(source) > MAX_POLICY_BYTES:
+        raise VerifySpecError(f"policy exceeds {MAX_POLICY_BYTES} bytes")
     digest = hashlib.sha256(source).hexdigest()
     if expect_sha256 is not None and digest != expect_sha256:
         raise VerifySpecError(
             f"spec {digest} is not the expected spec {expect_sha256}"
         )
 
-    # The pin binds bytes, and a reviewer reads those bytes as UTF-8 text. A
-    # PEP 263 declaration naming another codec (``raw_unicode_escape``,
-    # ``utf-7``) makes the compiler execute a different program than the one
-    # read: an escaped newline in what reads as a comment becomes code. Such
-    # a declaration is refused, and the program executed must be the one the
-    # UTF-8 text compiles to, which also covers a declaration the check above
-    # does not find where the compiler does.
-    # Bytes that are not UTF-8 in comments alone are refused before anything
-    # compiles them. Whether the compiler reads comment bytes differs by
-    # version (3.11-3.13 skip them, 3.14 onward refuse them as a syntax
-    # error), and the refusal must not (#109).
-    comment_error = _utf8_error_in_comments_alone(source)
-    if comment_error is not None:
-        raise VerifySpecError(
-            f"spec is not valid UTF-8: {spec_path}"
-        ) from comment_error
-    # Compile without executing first: even a non-UTF-8 declaration can have
-    # a syntax error, whose existing refusal does not require running code.
     try:
-        code = compile(source, str(spec_path), "exec", dont_inherit=True)
-    except KeyboardInterrupt:
-        raise
-    except BaseException as exc:  # noqa: BLE001 - the same loader boundary
-        raise VerifySpecError(
-            f"spec module raised on load: {spec_path}: {_exception_detail(exc)}"
-        ) from exc
-    declared = _declared_source_encoding(source)
-    if declared is not None and declared not in ("utf-8", "utf-8-sig"):
-        raise VerifySpecError(
-            f"spec declares source encoding {declared}; a spec must be UTF-8 so "
-            f"it executes as the text a reviewer reads: {spec_path}"
-        )
-    try:
-        text = source.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise VerifySpecError(f"spec is not valid UTF-8: {spec_path}") from exc
-
-    # The spec runs the way Python runs the same file as a module (0.6.2
-    # review, L5 finding 5). ``dont_inherit=True``: compile() otherwise
-    # applies this module's own ``from __future__ import annotations`` to the
-    # spec, so its annotations became strings a plain module would not have.
-    # And the module is in ``sys.modules`` while it executes, because
-    # ``dataclasses`` and ``pickle`` look a class's module up there: a spec
-    # defining a dataclass was refused as "raised on load" for the loader's
-    # own execution environment. The entry is removed afterwards and any
-    # earlier holder of the name restored, so loading leaves no trace.
-    module_name = "_receipt_consumer_spec"
-    module = types.ModuleType(module_name)
-    module.__file__ = str(spec_path)
-    absent = object()
-    previous = sys.modules.get(module_name, absent)
-    sys.modules[module_name] = module
-    try:
-        # Compiling the decoded text ignores any declaration. Where the bytes
-        # compiled, their UTF-8 reading must compile to the same program.
-        try:
-            text_code = compile(
-                text, str(spec_path), "exec", dont_inherit=True
-            )
-        except (SyntaxError, ValueError):
-            text_code = None
-        # Code-object equality compares constants by value, so NaN != NaN
-        # falsely rejects identical programs. Marshal preserves float bits
-        # and nested code objects for both compilations in this interpreter.
-        # Format 2 is pinned: formats 3+ also record object sharing and
-        # interning, which differ between two compilations of one program
-        # (a set literal shared by two scopes, or a string interned earlier
-        # in the process), and would refuse a valid, declaration-free spec.
-        if text_code is None or marshal.dumps(text_code, 2) != marshal.dumps(code, 2):
-            code = None
-        else:
-            exec(text_code, module.__dict__)  # noqa: S102 - the audited repo's own pins
-    except KeyboardInterrupt:  # the operator's interrupt, never a verdict
-        raise
-    except BaseException as exc:  # noqa: BLE001 - any failure here is fail-closed
-        # BaseException deliberately, not Exception. A spec containing
-        # ``raise SystemExit(0)`` unwound straight through an Exception-only
-        # boundary, past every pass below, and out of the interpreter with
-        # status 0 and no verdict printed at all — the producer's own spec
-        # choosing the command's exit code. SystemExit and GeneratorExit are
-        # load failures like any other; only the operator's interrupt is
-        # allowed through, because it is not the spec's to report.
-        raise VerifySpecError(
-            f"spec module raised on load: {spec_path}: {_exception_detail(exc)}"
-        ) from exc
-    finally:
-        if previous is absent:
-            sys.modules.pop(module_name, None)
-        else:
-            sys.modules[module_name] = previous
-    if code is None:
-        raise VerifySpecError(
-            "spec does not compile to the program its UTF-8 text reads as; "
-            f"a source encoding declaration changed it: {spec_path}"
-        )
-
-    candidate = getattr(module, "SPEC", None)
-    if candidate is None:
-        raise VerifySpecError(
-            f"spec module does not define SPEC: {spec_path}"
-        )
-    if not isinstance(candidate, VerificationSpec):
-        raise VerifySpecError(
-            f"SPEC is {type(candidate).__name__}, not a receipt.verify."
-            f"VerificationSpec: {spec_path}"
-        )
+        candidate = _parse_policy(source)
+    except (ValueError, TypeError) as exc:
+        raise VerifySpecError(f"invalid JSON policy {spec_path}: {exc}") from exc
     loaded = object.__new__(LoadedSpec)
     object.__setattr__(loaded, "verification", candidate)
     object.__setattr__(loaded, "path", spec_path)
@@ -736,7 +575,7 @@ def run_verification(
 
     Verification failures are returned, never raised. Entry-contract
     violations are different: comparing history without pinning the candidate,
-    presenting an anchor pin without first pinning the executable spec, or
+    presenting an anchor pin without first pinning the policy, or
     declaring two name repertoires raises :class:`ValueError`.
 
     The 0.5.2 refusal of redirecting Git environment variables is deliberately
@@ -1225,12 +1064,7 @@ def result_to_dict(result: VerifyResult) -> dict[str, Any]:
     if not result._anchor_set_pinned:
         not_established.append("that the anchor set is one the auditor trusts")
     if not result._spec_pinned:
-        not_established.append("that the spec's code was trusted")
-        not_established.append(
-            "that this verdict is independent of the spec: an unpinned spec is "
-            "producer code that ran in this process, so the verdict is only as "
-            "good as the spec the producer committed"
-        )
+        not_established.append("that the policy matches one the auditor trusts")
 
     payload: dict[str, Any] = {
         "verdict": "PASS" if result.ok else "FAIL",
