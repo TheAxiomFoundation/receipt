@@ -455,17 +455,13 @@ def test_invalid_utf8_comments_refuse_without_execution_or_module_state_changes(
 def _compile_refusing_non_utf8_bytes(
     source: Any, filename: Any, mode: Any, *args: Any, **kwargs: Any
 ) -> Any:
-    """``compile`` as CPython 3.14 and later run it on spec bytes.
+    """Stand in for the newer compiler's byte check in the UTF-8 comment tests.
 
-    3.11-3.13 skip comment bytes, so a byte that is not UTF-8 in a comment
-    compiles; 3.14.7 and 3.15.2 refuse it as ``Non-UTF-8 code starting with
-    ...`` wherever it is, unless a declaration names another codec. This
-    stands in for that compiler on an interpreter that is not one (#109).
+    Those fixtures have no declaration or declare UTF-8. CPython 3.14.7
+    and 3.15.2 refuse malformed bytes in those comments (#109).
     """
 
-    if isinstance(source, bytes) and verify_module._declared_source_encoding(
-        source
-    ) in (None, "utf-8", "utf-8-sig"):
+    if isinstance(source, bytes):
         try:
             source.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
@@ -573,23 +569,24 @@ def test_non_utf8_bytes_outside_comments_keep_the_compilers_refusal(
 
 
 @pytest.mark.parametrize(
-    "header",
-    [b"# coding: latin-1\n# caf\xe9\n", b"# \xff\n# coding: latin-1\n"],
-    ids=["declaration-first", "comment-first"],
+    ("header", "codec"),
+    [
+        pytest.param(b"# coding: latin-1\n# caf\xe9\n", "iso8859-1", id="declaration-first"),
+        pytest.param(b"# \xff\n# coding: latin-1\n", "iso8859-1", id="comment-first"),
+        pytest.param(
+            b"# -*- coding: latin-1 -*- \xff\n", "iso8859-1", id="malformed-coding-comment"
+        ),
+        pytest.param(b"# \xb0\xa1\n# coding: gbk\n", "gbk", id="gbk-comment-first"),
+        pytest.param(
+            b"# \x82\xa0\n# coding: shift_jis\n", "shift_jis", id="shift-jis-comment-first"
+        ),
+    ],
 )
-@pytest.mark.parametrize("compiler", ["running", "refuses-non-utf8-bytes"])
 def test_a_declared_codec_keeps_its_refusal_beside_non_utf8_comment_bytes(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    compiler: str,
-    header: bytes,
+    tmp_path: pathlib.Path, header: bytes, codec: str
 ) -> None:
-    """Name the declared codec even when a non-UTF-8 comment precedes it (#111)."""
+    """Name the codec before execution when either header line has bad UTF-8 (#111)."""
 
-    if compiler != "running":
-        monkeypatch.setattr(
-            verify_module, "compile", _compile_refusing_non_utf8_bytes, raising=False
-        )
     marker = tmp_path / "spec-executed"
     source = header + _runs(marker) + SPEC_SOURCE
     path = _spec_file(tmp_path, source)
@@ -598,7 +595,7 @@ def test_a_declared_codec_keeps_its_refusal_beside_non_utf8_comment_bytes(
         load_spec(path)
 
     assert str(caught.value) == (
-        "spec declares source encoding iso8859-1; a spec must be UTF-8 so it "
+        f"spec declares source encoding {codec}; a spec must be UTF-8 so it "
         f"executes as the text a reviewer reads: {path.resolve()}"
     )
     assert not marker.exists()
