@@ -4,7 +4,7 @@ Every entry says what changed and what an auditor can conclude from it that
 they could not before. Refusals are named as refusals: a check added here is an
 input the package used to accept, or accept for the wrong reason.
 
-## 0.6.3 (unreleased)
+## 0.6.3
 
 Corrections to code shipped in 0.6.1 and 0.6.2: inputs accepted into a verdict
 that said more than was checked, wrongful refusals, interpreter exceptions,
@@ -433,7 +433,7 @@ review of 0.6.2, and both were already present in 0.6.1.
   named, and where nothing refuses the result resolves to the earlier walk's.
   The earlier walk, the same in 0.6.2 and 0.6.1, named a repository other than
   the named spec's in 140 of them.
-- `receipt.attest` sweeps the whole history of the repository it is given.
+- `receipt.attest` reads the whole history of the repository it is given.
   `enforcement_epoch`, `records_commits` and `commit_in_scope` refuse a
   shallow repository with `shallow repositories are unsupported` and one with
   a graft file with `repository grafts are unsupported`; every git command
@@ -447,7 +447,9 @@ review of 0.6.2, and both were already present in 0.6.1.
   parents and trees from without checking them against the commits), or a
   range git read as an option could likewise keep commits out of the sweep.
   An auditor can now conclude that an accepted sweep saw every protected-tree
-  commit after the epoch in the named repository's own history. The 0.5.2
+  commit in the range its caller passed, in the named repository's own
+  history. `records_commits` walks only that range, so the sweep covers every
+  commit after the epoch only when the range does. The 0.5.2
   note that `receipt.attest` "runs its own git commands under the ambient
   environment and is neither guarded nor claimed to be" no longer holds; it
   drops the variables rather than refusing them, because it reads the
