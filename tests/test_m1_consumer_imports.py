@@ -12,7 +12,7 @@ import pytest
 # record: consumer census Chronicle scripts/check_thesis_facts_append.py 50-73, 408-437
 # record: consumer census axiom-encode src/axiom_encode/cli.py 46, 25846-25865
 # record: consumer census thesis signing/verification scripts and test_producer_signing.py 23-27
-# record: harness census ledger 118-127, append 123-129, witness 421-437, attest 84-94
+# record: harness census ledger 118-127, append 123-129
 CALLABLES = {
     "receipt.canonical": ("canonical_bytes", "canonical_sha256", "canonical_stringify", "main", "utf16_sort_key"),
     "receipt.release_chain": (
@@ -29,10 +29,6 @@ CALLABLES = {
         "expected_assertion_version_id", "effective_current_rows", "check_rows", "verify_append_gate_verdict", "verify_append_gate"),
     "receipt.sign": ("KeyringSpec", "KeySpec", "raw_public_key_sha256", "verify_threshold", "SignError", "sign_payload",
         "spki_sha256", "verify_signature_bytes", "generate_signing_keypair"),
-    "receipt.tsa": ("TrustBundleSpec", "TsaError", "TsaIdentitySpec", "TsaSpec", "WitnessEvidence", "activate_trust_bundles",
-        "bootstrap_trust_bundles", "load_json", "logical_path", "physical_path", "sha256_file", "trust_bundle_updates", "verify_witness"),
-    "receipt.attest": ("AttestSpec", "ProvenanceError", "attestation_subject", "cert_identity_pattern", "commit_in_scope",
-        "enforcement_epoch", "records_commits", "repository_slug", "verify_commit"),
 }
 
 

@@ -189,7 +189,7 @@ def commit_gitlink(
 
 
 def configured_filenames(repo: pathlib.Path) -> set[str]:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     return {
         spec.chain.producer_public_key_filename,
         *(anchor.filename for anchor in spec.chain.anchors.values()),
@@ -219,7 +219,7 @@ def test_a_verified_chain_names_the_consumed_anchor_set(
     # not to a directory listing.
     (repo / ANCHOR_DIR / "unrelated.pem").write_bytes(b"not part of the set\n")
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     verification = verify_release_chain(
         repo, spec=spec.chain, compute_anchor_set_digest=True
     )
@@ -234,7 +234,7 @@ def test_by_default_no_digest_is_computed(repo: pathlib.Path) -> None:
     """The invariant pre-existing callers rely on: without the flag, the
     fields stay unset and no anchor file is read beyond the old checks."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     verification = verify_release_chain(repo, spec=spec.chain)
     assert verification.anchor_set_sha256 is None
     assert verification.anchor_file_sha256s == ()
@@ -246,7 +246,7 @@ def test_by_default_no_digest_is_computed(repo: pathlib.Path) -> None:
 def test_a_named_anchor_directory_never_selects_the_default_directory(
     repo: pathlib.Path, anchor_kind: str
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     anchors = repo.parent / "different-anchors"
     shutil.copytree(repo / ANCHOR_DIR, anchors)
     _private, different_public = generate_signing_keypair()
@@ -294,7 +294,7 @@ def test_malformed_named_anchors_refuse_before_release_subject_selection(
 ) -> None:
     """No malformed named directory can select or verify default anchors."""
 
-    spec = load_spec(built / "verification/spec.py").verification
+    spec = load_spec(built / "verification/policy.json").verification
     with pytest.raises(ReleaseChainError) as caught:
         verify_release_chain(
             built / "missing-named-anchor-subject",
@@ -309,7 +309,7 @@ def test_malformed_named_anchors_refuse_before_release_subject_selection(
 def test_chain_spec_defaults_to_the_portable_name_repertoire(
     repo: pathlib.Path,
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
 
     assert spec.chain.name_repertoire == "portable"
     assert replace(spec.chain, name_repertoire="posix-bytes").name_repertoire == (
@@ -325,7 +325,7 @@ def test_chain_spec_defaults_to_the_portable_name_repertoire(
 def test_verification_spec_anchor_set_pin_is_defaulted_and_validated(
     repo: pathlib.Path,
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
 
     assert spec.anchor_set_sha256 is None
     assert replace(spec, anchor_set_sha256="0" * 64).anchor_set_sha256 == "0" * 64
@@ -343,7 +343,7 @@ def test_release_chain_reexports_the_snapshot_git_entry() -> None:
 def test_release_history_compares_two_entered_trees_and_returns_new_files(
     repo: pathlib.Path,
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     base_oid = commit_snapshot(repo, "base")
     added = repo / "releases" / "new-note.txt"
     added.write_text("new release note\n", encoding="utf-8")
@@ -392,7 +392,7 @@ def _redirect_commit_graph_parent(root: pathlib.Path, child: str, parent: str) -
 def test_release_history_base_follows_commit_parents_not_the_commit_graph(
     repo: pathlib.Path,
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     first = commit_snapshot(repo, "before the note")
     note = repo / "releases" / "published-note.txt"
     note.write_text("published\n", encoding="utf-8")
@@ -442,7 +442,7 @@ def test_release_history_covers_a_manifest_directory_outside_the_release_root(
     """ChainSpec accepts manifests outside the release root; history must too."""
 
     chain = replace(
-        load_spec(repo / "verification/spec.py").verification.chain,
+        load_spec(repo / "verification/policy.json").verification.chain,
         manifest_relative=pathlib.PurePosixPath("manifests"),
     )
     published = repo / "manifests" / "0000-0000000000000000.json"
@@ -476,7 +476,7 @@ def test_release_history_accepts_an_append_to_a_manifest_directory_outside_the_r
     repo: pathlib.Path,
 ) -> None:
     chain = replace(
-        load_spec(repo / "verification/spec.py").verification.chain,
+        load_spec(repo / "verification/policy.json").verification.chain,
         manifest_relative=pathlib.PurePosixPath("manifests"),
     )
     manifests = repo / "manifests"
@@ -582,7 +582,7 @@ def test_release_root_history_refusals_precede_outside_manifest_refusals(
     repo: pathlib.Path, outside_error: str
 ) -> None:
     chain = replace(
-        load_spec(repo / "verification/spec.py").verification.chain,
+        load_spec(repo / "verification/policy.json").verification.chain,
         manifest_relative=pathlib.PurePosixPath("manifests"),
     )
     note = repo / "releases" / "published-note.txt"
@@ -617,7 +617,7 @@ def dual_history_precedence(
 
     root = tmp_path_factory.mktemp("history-precedence") / "repo"
     shutil.copytree(built, root, symlinks=True)
-    chain = load_spec(root / "verification/spec.py").verification.chain
+    chain = load_spec(root / "verification/policy.json").verification.chain
     release_roots = ("a-releases", "releases", "z-releases")
     manifest_roots = ("a-manifests", "manifests", "z-manifests")
     for directory in release_roots:
@@ -675,7 +675,7 @@ def test_outside_manifest_history_precedes_a_later_invalid_chain(
 ) -> None:
     """New outside-root history checks can replace a later custody refusal."""
 
-    spec_path = repo / "verification/spec.py"
+    spec_path = repo / "verification/policy.json"
     spec_path.write_text(
         spec_path.read_text(encoding="utf-8").replace("releases/manifests", "manifests"),
         encoding="utf-8",
@@ -727,7 +727,7 @@ def test_base_ref_refuses_a_rewitnessed_genesis_kept_outside_the_release_root(
     root, workspace = tmp_path / "repo", tmp_path / "keys"
     root.mkdir()
     base_oid = build_corpus(root, workspace)
-    spec_path = root / "verification" / "spec.py"
+    spec_path = root / "verification" / "policy.json"
     spec_digest = hashlib.sha256(spec_path.read_bytes()).hexdigest()
     assert load_spec(spec_path).verification.chain.manifest_relative == (
         pathlib.PurePosixPath("manifests")
@@ -830,7 +830,7 @@ def test_release_history_retains_the_directory_verifier_refusals(
     mutation: str,
     message: str,
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     base_oid = commit_snapshot(repo, "base")
     manifest = next((repo / "releases/manifests").glob("*.json"))
     if mutation == "delete":
@@ -879,7 +879,7 @@ def test_release_history_classifies_tree_replacements_and_gitlinks(
     shape: str,
     message: str,
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     node = repo / "releases/node"
 
     if shape == "blob-to-tree":
@@ -976,7 +976,7 @@ def test_base_release_chain_screens_protected_siblings_before_materialization(
     repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
     repertoire: str, empty: bool, directory: str,
 ) -> None:
-    chain = replace(load_spec(repo / "verification/spec.py").verification.chain,
+    chain = replace(load_spec(repo / "verification/policy.json").verification.chain,
                     name_repertoire=repertoire)
     commit = _commit_protected_tree_alias(repo, directory, empty=empty)
 
@@ -1000,12 +1000,10 @@ def test_composed_custody_screens_protected_siblings_before_materialization(
     repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
     repertoire: str, empty: bool, directory: str,
 ) -> None:
-    spec_path = repo / "verification/spec.py"
-    spec_path.write_text(spec_path.read_text(encoding="utf-8") + (
-        "\nfrom dataclasses import replace\n"
-        f"SPEC = replace(SPEC, chain=replace(SPEC.chain, name_repertoire={repertoire!r}), "
-        f"corpus=replace(SPEC.corpus, name_repertoire={repertoire!r}))\n"
-    ), encoding="utf-8")
+    spec_path = repo / "verification/policy.json"
+    policy = json.loads(spec_path.read_bytes())
+    policy["chain"]["name_repertoire"] = policy["corpus"]["name_repertoire"] = repertoire
+    spec_path.write_text(json.dumps(policy))
     loaded = load_spec(spec_path, expect_sha256=hashlib.sha256(spec_path.read_bytes()).hexdigest())
     commit = _commit_protected_tree_alias(repo, directory, empty=empty)
 
@@ -1069,14 +1067,11 @@ def test_lone_configured_prefix_alias_refuses_before_materialization(
     repertoire: str, shape: str, location: str, entry_point: str,
 ) -> None:
     protected = "evidence/archive/custody"
-    spec_path = repo / "verification/spec.py"
-    spec_path.write_text(spec_path.read_text(encoding="utf-8") + (
-        "\nfrom dataclasses import replace\nfrom pathlib import PurePosixPath\n"
-        "SPEC = replace(SPEC, chain=replace(SPEC.chain, "
-        f"release_root_relative=PurePosixPath({protected!r}), "
-        f"name_repertoire={repertoire!r}), corpus=replace(SPEC.corpus, "
-        f"name_repertoire={repertoire!r}))\n"
-    ), encoding="utf-8")
+    spec_path = repo / "verification/policy.json"
+    policy = json.loads(spec_path.read_bytes())
+    policy["chain"]["name_repertoire"] = policy["corpus"]["name_repertoire"] = repertoire
+    policy["chain"]["release_root_relative"] = protected
+    spec_path.write_text(json.dumps(policy))
     loaded = load_spec(spec_path, expect_sha256=hashlib.sha256(spec_path.read_bytes()).hexdigest())
     chain = loaded.verification.chain
     commit, tree, spelling, prefix = _commit_lone_protected_alias(repo, location, shape)
@@ -1122,7 +1117,7 @@ def test_lone_configured_prefix_alias_refuses_before_materialization(
 def test_configured_prefix_comparison_preserves_caller_anchor_exclusion(
     repo: pathlib.Path, tmp_path: pathlib.Path, repertoire: str,
 ) -> None:
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
     external = tmp_path / "trusted-anchors"
     shutil.copytree(repo / chain.anchor_relative, external)
     shutil.rmtree(repo / chain.anchor_relative)
@@ -1162,7 +1157,7 @@ def test_configured_prefix_comparison_preserves_caller_anchor_exclusion(
 def test_base_release_chain_materializes_the_entered_snapshot(
     repo: pathlib.Path,
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     base_oid = commit_snapshot(repo, "base")
     shutil.rmtree(repo / "releases")
     (repo / "receipt/corpus-journal.jsonl").write_text(
@@ -1178,7 +1173,7 @@ def test_base_release_chain_materializes_the_entered_snapshot(
 def test_base_release_chain_materializes_anchors_outside_the_release_root(
     repo: pathlib.Path,
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     external_anchors = repo / "trust" / "anchors"
     external_anchors.parent.mkdir()
     shutil.move(repo / spec.chain.anchor_relative, external_anchors)
@@ -1203,7 +1198,7 @@ def test_base_release_chain_binds_anchors_before_openssl(
     monkeypatch: pytest.MonkeyPatch,
     absolute_filenames: bool,
 ) -> None:
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
     external = tmp_path / "external-anchors"
     shutil.move(repo / chain.anchor_relative, external)
     base_oid = commit_snapshot(repo, "base without anchors")
@@ -1237,7 +1232,7 @@ def test_base_release_chain_binds_anchors_before_openssl(
 def test_base_release_chain_shares_normalized_spec_with_anchor_binding(
     repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
 
     class OncePath:
         calls = 0
@@ -1278,7 +1273,7 @@ def test_base_release_chain_uses_callers_trusted_anchor_directory(
     monkeypatch: pytest.MonkeyPatch,
     tree_anchors: str,
 ) -> None:
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
     external = tmp_path / "trusted-anchors"
     shutil.copytree(repo / chain.anchor_relative, external)
     if tree_anchors == "absent":
@@ -1315,7 +1310,7 @@ def test_base_release_chain_ignores_disjoint_tree_anchors_only_with_caller_trust
     tmp_path: pathlib.Path,
     caller_trust: bool,
 ) -> None:
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
     separate = repo / "separate-anchors"
     shutil.move(repo / chain.anchor_relative, separate)
     external = tmp_path / "trusted-anchors"
@@ -1344,7 +1339,7 @@ def test_base_release_chain_ignores_disjoint_tree_anchors_only_with_caller_trust
 
 
 def test_base_release_chain_forwards_pin_and_clock_options(repo: pathlib.Path) -> None:
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
     base_oid = commit_snapshot(repo, "base with matching anchors")
     wrong_pin = replace(chain, producer_spki_sha256="0" * 64)
     with TreeSnapshot.select(repo, base_oid) as base:
@@ -1359,7 +1354,7 @@ def test_base_release_chain_forwards_pin_and_clock_options(repo: pathlib.Path) -
 def test_base_release_chain_refuses_transforming_attributes_before_openssl(
     repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
     (repo / ".gitattributes").write_text("releases/** filter=evil\n", encoding="utf-8")
     base_oid = commit_snapshot(repo, "base with transforming release attributes")
 
@@ -1387,7 +1382,7 @@ def test_observing_adds_no_anchor_reads(built: pathlib.Path, tmp_path: pathlib.P
     for mode, flag in (("default", False), ("observing", True)):
         repo = tmp_path / mode
         shutil.copytree(built, repo, symlinks=True)
-        spec = load_spec(repo / "verification/spec.py").verification
+        spec = load_spec(repo / "verification/policy.json").verification
         reads = {"count": 0}
         original = release_chain._regular_file_bytes
 
@@ -1437,7 +1432,7 @@ def test_openssl_is_fed_the_digested_bytes(
         return real_run(arguments, *args, **kwargs)
 
     monkeypatch.setattr(module.subprocess, "run", spying_run)
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     verification = verify_release_chain(
         repo, spec=spec.chain, compute_anchor_set_digest=True
     )
@@ -1484,7 +1479,7 @@ def test_openssl_is_fed_the_digested_bytes(
 def test_release_chain_runs_the_openssl_floor_preflight_before_paths(
     repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from receipt import tsa
+    from receipt import _tsa as tsa
 
     calls: list[str] = []
 
@@ -1496,7 +1491,7 @@ def test_release_chain_runs_the_openssl_floor_preflight_before_paths(
         )
 
     monkeypatch.setattr(tsa, "_require_supported_openssl", refuse)
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     shutil.rmtree(repo / "releases")
 
     with pytest.raises(ReleaseChainError) as refusal:
@@ -1512,9 +1507,9 @@ def test_release_chain_runs_the_openssl_floor_preflight_before_paths(
 def test_release_chain_validates_arguments_then_runs_its_path_guards(
     repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from receipt import tsa
+    from receipt import _tsa as tsa
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     events: list[str] = []
     anchor_path = repo.resolve() / spec.chain.anchor_relative
     path_is_symlink = pathlib.Path.is_symlink
@@ -1571,7 +1566,7 @@ def test_release_chain_validates_arguments_then_runs_its_path_guards(
 def test_anchor_symlink_probe_precedes_the_release_root_refusal(
     repo: pathlib.Path, tmp_path: pathlib.Path
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     releases = repo / "releases"
     actual_releases = tmp_path / "actual-releases"
     shutil.move(releases, actual_releases)
@@ -1589,7 +1584,7 @@ def test_anchor_symlink_probe_precedes_the_release_root_refusal(
 def test_release_chain_routes_every_input_file_through_the_regular_reader(
     repo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     original = release_chain._regular_file_bytes
     reads: list[str] = []
 
@@ -1653,7 +1648,7 @@ def test_the_producer_openssl_fallback_uses_a_private_leaf(
     import receipt.release_chain as module
     from receipt import sign as sign_module
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     absolute_name = str((repo / ANCHOR_DIR / "producer-ed25519.pub").resolve())
     chain = dataclasses.replace(
         spec.chain, producer_public_key_filename=absolute_name
@@ -1729,7 +1724,7 @@ def test_the_openssl_fallback_neither_writes_nor_crashes_on_a_configured_key_nam
     private_tmp = tmp_path / "private-tmp"
     (private_tmp / "work").mkdir(parents=True)
     monkeypatch.setattr(tempfile, "tempdir", str(private_tmp / "work"))
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     anchors = repo / ANCHOR_DIR
     original = anchors / spec.chain.producer_public_key_filename
     if shape == "absolute":
@@ -1768,7 +1763,7 @@ def test_a_reserialized_producer_key_is_accepted_and_recorded(
     so a byte-different serialization of the same key verifies — and the
     verdict records the serialization that was actually consumed."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     key_name = spec.chain.producer_public_key_filename
     key_path = repo / ANCHOR_DIR / key_name
     original = key_path.read_bytes()
@@ -1793,7 +1788,7 @@ def test_the_producer_openssl_fallback_verifies_while_observing(
     import receipt.release_chain as module
 
     monkeypatch.setattr(module, "CRYPTOGRAPHY_AVAILABLE", False)
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     manifests = sorted((repo / "releases/manifests").glob("*.json"))
     manifest_bytes = manifests[0].read_bytes()
     signature = manifests[0].with_name(
@@ -1843,7 +1838,7 @@ def test_the_in_process_verifier_receives_the_observed_producer_bytes(
         return real_verify(payload, signature, public_key_pem, **kwargs)
 
     monkeypatch.setattr(module._sign, "verify_signature_bytes", spying_verify)
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     verification = verify_release_chain(
         repo, spec=spec.chain, compute_anchor_set_digest=True
     )
@@ -1874,7 +1869,7 @@ def test_pins_off_observing_accepts_a_substitute_producer_identity(
         )
     aside = tmp_path / "anchors-substitute"
     shutil.copytree(repo / ANCHOR_DIR, aside)
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     key_name = spec.chain.producer_public_key_filename
     (aside / key_name).write_bytes(public_pem)
 
@@ -1894,7 +1889,7 @@ def test_pathlike_configurations_traverse_end_to_end(
 
     import dataclasses
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     plain = verify_release_chain(
         repo, spec=spec.chain, compute_anchor_set_digest=True
     )
@@ -1939,7 +1934,7 @@ def test_a_stateful_pathlike_gets_exactly_one_pathname_call(
     corrected["rules/tax/rate.yaml"] = "name: rate\nvalue: 0.175\n"
     append_release(root, workspace, content=corrected)
 
-    spec = load_spec(root / "verification/spec.py").verification
+    spec = load_spec(root / "verification/policy.json").verification
     real_name = spec.chain.producer_public_key_filename
     calls = {"count": 0}
 
@@ -1967,7 +1962,7 @@ def test_default_mode_resolves_each_anchor_filename_once_per_consumption(
 
     import dataclasses
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     counts: dict[str, int] = {}
 
     class Counting:
@@ -2009,7 +2004,7 @@ def test_standalone_receipts_shared_filename_divergence_refuses(
 
     import receipt.release_chain as module
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     first_role = sorted(spec.chain.anchors)[0]
     shared_name = spec.chain.anchors[first_role].filename
     calls = {"count": 0}
@@ -2091,7 +2086,7 @@ def test_a_receipt_swapped_mid_verification_cannot_mix_two_tokens(
     rules it out.
     """
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     manifests = repo / "releases/manifests"
     manifest_path = sorted(manifests.glob("*.json"))[0]
     digest = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
@@ -2255,7 +2250,7 @@ def test_default_mode_keeps_parts_based_purepath_joins(
 
     import dataclasses
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     key_name = spec.chain.producer_public_key_filename
     nested = repo / ANCHOR_DIR / "sub"
     nested.mkdir()
@@ -2293,7 +2288,7 @@ def test_a_filename_object_shared_across_roles_is_asked_once(
     import dataclasses
 
     shared = Shared()
-    base = load_spec(repo / "verification/spec.py").verification
+    base = load_spec(repo / "verification/policy.json").verification
     base = base.chain
     chain = dataclasses.replace(
         base,
@@ -2316,7 +2311,7 @@ def test_an_already_normalized_chain_spec_keeps_its_identity(
 ) -> None:
     """A composing caller can share one normalized spec with its digest."""
 
-    spec = load_spec(repo / "verification/spec.py").verification.chain
+    spec = load_spec(repo / "verification/policy.json").verification.chain
     normalized = release_chain._normalized_spec(spec)
 
     def normalized_twice(*args: object, **kwargs: object) -> None:
@@ -2340,7 +2335,7 @@ def test_a_caller_supplied_anchor_directory_still_gets_a_digest(
     and byte-identical anchor material yields the production digest, since
     the mapping commits to configured names and consumed bytes, not paths."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     production = verify_release_chain(
         repo, spec=spec.chain, compute_anchor_set_digest=True
     )
@@ -2359,7 +2354,7 @@ def test_the_reported_pairs_cannot_be_mutated(repo: pathlib.Path) -> None:
     """ChainVerification is frozen; mutable state inside it could drift
     from the combined digest it backs."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     verification = verify_release_chain(
         repo, spec=spec.chain, compute_anchor_set_digest=True
     )
@@ -2380,7 +2375,7 @@ def test_chain_verification_stays_reflection_safe(repo: pathlib.Path) -> None:
 
     from receipt.release_chain import ChainVerification
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     computed = verify_release_chain(
         repo, spec=spec.chain, compute_anchor_set_digest=True
     )
@@ -2449,7 +2444,7 @@ def test_a_mid_run_anchor_change_refuses_end_to_end(
     corrected["rules/tax/rate.yaml"] = "name: rate\nvalue: 0.175\n"
     append_release(root, workspace, content=corrected)
 
-    spec = load_spec(root / "verification/spec.py").verification
+    spec = load_spec(root / "verification/policy.json").verification
     if role == "tsa-anchor":
         target = sorted(a.filename for a in spec.chain.anchors.values())[0]
     else:
@@ -2612,7 +2607,7 @@ def test_a_missing_producer_filename_refuses_before_the_path_join(
 ) -> None:
     """An invalid configured filename must raise the chain's own error."""
 
-    chain = load_spec(built / "verification/spec.py").verification.chain
+    chain = load_spec(built / "verification/policy.json").verification.chain
     configured = replace(chain, producer_public_key_filename=None)  # type: ignore[arg-type]
     with pytest.raises(
         ReleaseChainError, match="producer public key filename must be str or os.PathLike"
@@ -2640,7 +2635,7 @@ def test_out_of_domain_producer_filenames_are_named_refusals(
 ) -> None:
     """For every non-path filename, either mode refuses before joining it."""
 
-    chain = load_spec(built / "verification/spec.py").verification.chain
+    chain = load_spec(built / "verification/policy.json").verification.chain
     configured = replace(chain, producer_public_key_filename=filename)  # type: ignore[arg-type]
     with pytest.raises(
         ReleaseChainError, match="filenames? must be str or os.PathLike"
@@ -2667,7 +2662,7 @@ def test_a_lazy_spec_mapping_cannot_alias_through_id_reuse(
 
     from receipt.release_chain import _normalized_spec
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     base_anchors = dict(spec.chain.anchors)
     roles = {f"role{i:03d}": f"anchor-{i:03d}.pem" for i in range(200)}
 
@@ -2729,7 +2724,7 @@ def test_an_empty_optional_chain_asks_no_pathnames(
 
     import dataclasses
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     calls = {"count": 0}
 
     class Counting:
@@ -2759,7 +2754,7 @@ def test_an_empty_optional_chain_asks_no_pathnames(
 
 
 def test_verify_result_exposes_the_anchor_set(repo: pathlib.Path) -> None:
-    spec_path = repo / "verification/spec.py"
+    spec_path = repo / "verification/policy.json"
     loaded = load_spec(spec_path)
     result = run_verification(repo, loaded)
     assert result.ok
@@ -2774,7 +2769,7 @@ def test_an_absent_chain_names_no_anchor_set(
     """No chain verified means no anchors consumed — the field must say so
     rather than digest anchor files nothing was checked against."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     empty = tmp_path / "empty"
     empty.mkdir()
     anchor_reads = {"count": 0}
@@ -2816,7 +2811,7 @@ def test_standalone_receipts_never_touch_the_producer_filename(
 
     import receipt.release_chain as module
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     chain = dataclasses.replace(
         spec.chain,
         producer_public_key_filename=b"not-in-domain",  # type: ignore[arg-type]
@@ -2929,7 +2924,7 @@ def test_pin_inference_follows_resolution_not_spelling(
     enforcement on — proven by the pin refusal firing through the alternate
     spelling once an anchor byte is flipped."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     spelled = repo / ANCHOR_DIR / ".." / "anchors"
     verification = verify_release_chain(
         repo, spec=spec.chain, anchor_dir=spelled, compute_anchor_set_digest=True
@@ -2954,7 +2949,7 @@ def state_paths(
 ) -> tuple[pathlib.Path, pathlib.Path, dict[str, bytes]]:
     """The two state files of a built chain, and their bytes keyed as supplied."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     ledger = repo / spec.chain.state_relative
     prefix = repo / spec.chain.prefix_relative
     return ledger, prefix, {
@@ -2978,7 +2973,7 @@ def test_supplied_state_bytes_are_used_instead_of_reading_the_state_paths(
     is left on disk for anything that resolves the name anyway.
     """
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     ledger, prefix, supplied = state_paths(repo)
     ledger.write_bytes(b'{"decoy":true}\n')
     prefix.write_bytes(b"{}\n")
@@ -3007,7 +3002,7 @@ def test_without_supplied_bytes_the_state_paths_are_read_exactly_as_before(
     nothing. The identical decoy is refused, because the reader that predates
     the parameter is the one that ran, on the same paths, in the same place."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     ledger, _prefix, _supplied = state_paths(repo)
     ledger.write_bytes(b'{"decoy":true}\n')
 
@@ -3024,7 +3019,7 @@ def test_state_bytes_must_map_exact_strings_to_exact_bytes(
     compare equal to a state path while rendering as something else, and a
     bytes-like view could change under the digests taken from it."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     _ledger, _prefix, supplied = state_paths(repo)
 
     with pytest.raises(ReleaseChainError) as not_a_mapping:
@@ -3068,7 +3063,7 @@ def test_the_custody_read_refuses_a_platform_without_no_follow(
     Without that sentence the message names only ``os.open`` and a reader is
     left to infer how far it reaches."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     without_no_follow(monkeypatch)
 
     with pytest.raises(ReleaseChainError) as refusal:
@@ -3090,7 +3085,7 @@ def test_receipt_verify_reports_the_platform_refusal_as_the_custody_failure(
     without_no_follow(monkeypatch)
 
     assert main(
-        ["verify", "--spec", str(repo / "verification/spec.py"), "--root", str(repo)]
+        ["verify", "--spec", str(repo / "verification/policy.json"), "--root", str(repo)]
     ) == EXIT_FAIL
     # A failing verdict is rendered on stderr; the text is the same either way.
     rendered = capsys.readouterr().err
@@ -3127,7 +3122,7 @@ def test_a_symlinked_interior_manifest_component_is_refused(
     outside.mkdir()
     shutil.move(str(repo / "releases" / "manifests"), str(outside / "manifests"))
     (repo / "releases" / "journal").symlink_to(outside)
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     nested = replace(
         spec.chain,
         manifest_relative=pathlib.PurePosixPath("releases/journal/manifests"),
@@ -3167,7 +3162,7 @@ def test_a_folded_manifest_leaf_is_refused_by_the_public_verifier(
     removed from ``verify_release_chain``, under the same simulated listing:
     the chain verifies and the head manifest is returned as a pass."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     release_root = (repo / "releases").resolve()
     real_listdir = os.listdir
 
@@ -3308,7 +3303,7 @@ def test_a_manifest_path_this_verifier_cannot_stat_is_not_no_chain(
     answer and not this decision's to give. What is bound here is that the
     type decision no longer reports an unaskable question as an answer."""
 
-    chain = load_spec(repo / "verification/spec.py").verification.chain
+    chain = load_spec(repo / "verification/policy.json").verification.chain
     releases = repo / chain.release_root_relative
     releases.chmod(0o444)
     try:
@@ -3328,7 +3323,7 @@ def test_a_manifest_path_this_verifier_cannot_stat_is_not_no_chain(
 
 
 def _genesis_manifest(repo: pathlib.Path) -> pathlib.Path:
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     manifests = sorted((repo / spec.chain.manifest_relative).glob("0000-*.json"))
     assert len(manifests) == 1
     return manifests[0]
@@ -3353,7 +3348,7 @@ def test_a_manifest_past_the_decoding_bounds_is_not_valid_json(
 
     manifest = _genesis_manifest(repo)
     manifest.write_bytes(data)
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     with pytest.raises(ReleaseChainError) as caught:
         verify_release_chain(repo, spec=spec.chain)
     message = str(caught.value)
@@ -3383,7 +3378,7 @@ def test_a_manifest_count_past_the_number_range_is_not_canonical(
             "appendedBytesSha256": "0" * 64,
         }
     manifest.write_text(json.dumps(payload) + "\n")
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     with pytest.raises(ReleaseChainError) as caught:
         release_chain.load_manifest(manifest, spec.chain)
     assert str(caught.value) == (
@@ -3394,9 +3389,7 @@ def test_a_manifest_count_past_the_number_range_is_not_canonical(
 
 
 # ---------------------------------------------------------------------------
-# Time bounds at the ends of the datetime range: the release-chain
-# counterpart of the L2 F3 fix in receipt.tsa (found by the adversarial sweep
-# over this branch).
+# Time bounds at the ends of the datetime range.
 
 
 def _resign_genesis_alone(
@@ -3409,7 +3402,7 @@ def _resign_genesis_alone(
     from receipt.canonical import canonical_bytes
     from receipt.sign import sign_payload
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     manifests = repo / spec.chain.manifest_relative
     payload = json.loads(_genesis_manifest(repo).read_bytes())
     payload["createdAtUtc"] = created_at
@@ -3445,7 +3438,7 @@ def test_a_genesis_created_in_year_one_is_measured_not_crashed_on(
     verifies, exactly as it does when created one second after the window."""
 
     workspace = built.parent / "tsa-workspace"
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     for created_at in ("0001-01-01T00:00:00Z", "0001-01-01T00:04:59Z", "0001-01-01T00:05:00Z"):
         _resign_genesis_alone(repo, workspace, created_at=created_at)
         verification = verify_release_chain(repo, spec=spec.chain)
@@ -3462,7 +3455,7 @@ def test_an_oversized_clock_skew_saturates_rather_than_overflowing(
     between datetimes, so the chain verifies as it does under any large
     skew."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     reference = verify_release_chain(repo, spec=spec.chain, clock_skew_seconds=10**6)
     saturated = verify_release_chain(repo, spec=spec.chain, clock_skew_seconds=10**15)
     assert len(saturated.releases) == len(reference.releases)
@@ -3482,5 +3475,5 @@ def test_a_verification_time_at_the_top_of_the_range_is_decided(
     """``current + timedelta(seconds=300)`` overflowed for a verification
     time in the last five minutes of year 9999."""
 
-    spec = load_spec(repo / "verification/spec.py").verification
+    spec = load_spec(repo / "verification/policy.json").verification
     assert verify_release_chain(repo, spec=spec.chain, now=now).releases

@@ -11,6 +11,47 @@ from m3_fixture import Trace, authenticated_m3_oracle, compare, outcome, plain, 
 from test_verify import SPEC_SOURCE, JOURNAL_BYTES, PREFIX_BYTES, ANCHOR_DIGEST
 
 
+# The frozen pre-migration oracle still reads its original Python input.
+LEGACY_SPEC_SOURCE = b'''\
+import pathlib
+
+from receipt.corpus import CorpusSpec
+from receipt.release_chain import AnchorSpec, ChainSpec
+from receipt.verify import VerificationSpec
+
+SPEC = VerificationSpec(
+    name="loaded-spec-test",
+    chain=ChainSpec(
+        manifest_relative=pathlib.PurePosixPath("releases/manifests"),
+        state_relative=pathlib.PurePosixPath("receipt/journal.jsonl"),
+        prefix_relative=pathlib.PurePosixPath("receipt/prefix.json"),
+        anchor_relative=pathlib.PurePosixPath("releases/anchors"),
+        release_root_relative=pathlib.PurePosixPath("releases"),
+        schema_version="test-v1",
+        producer_public_key_filename="producer.pub",
+        producer_spki_sha256="a" * 64,
+        anchors={
+            "alpha": AnchorSpec(
+                filename="alpha-root.pem",
+                pem_sha256="b" * 64,
+                policy_oid="1.3.6.1.4.1.99999.1.1",
+                signer_certificate_sha256="c" * 64,
+                signer_spki_sha256="d" * 64,
+            ),
+        },
+    ),
+    corpus=CorpusSpec(
+        schema_version="test-v1",
+        content_roots=(pathlib.PurePosixPath("rules"),),
+        content_suffixes=(".yaml",),
+        required_attested_paths=frozenset(),
+        accepted_gate_tiers=frozenset({"public"}),
+        required_gates=frozenset(),
+    ),
+)
+'''
+
+
 class CloseFaults:
     """Fault real exit barriers; still perform real child/directory cleanup."""
     def __init__(self, m, repo, patch, mask):
@@ -102,7 +143,9 @@ def pipeline(m, repo, patch, *, binding=False):
     specfile = repo.root.parent / "spec.py"
     from corpus_fixture import CONTENT, ATTESTED, JOURNAL_SCHEMA, journal_rows, render_journal
     journal = render_journal(journal_rows(gates=[])) if binding else JOURNAL_BYTES
-    source = SPEC_SOURCE.replace(b'schema_version="test-v1"', ('schema_version="' + JOURNAL_SCHEMA + '"').encode()) if binding else SPEC_SOURCE
+    source = SPEC_SOURCE if hasattr(m.verify, "_parse_policy") else LEGACY_SPEC_SOURCE
+    if binding:
+        source = source.replace(b'"test-v1"', ('"' + JOURNAL_SCHEMA + '"').encode())
     specfile.write_bytes(source)
     loaded = m.verify.load_spec(specfile)
     commit = repo.commit((("receipt/journal.jsonl", "100644", journal),

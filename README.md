@@ -1,67 +1,72 @@
 # receipt
 
-Verifiable custody of agent-produced records.
+Receipt checks whether a signed, witnessed journal accounts for the files in a Git tree. Given an earlier commit, it can also check whether the publisher preserved the earlier release objects.
 
-## Status
+## Development version 0.7
 
-Shipped so far: the release-chain verifier, the append gate, ECMAScript-compatible canonical JSON, standalone Ed25519 signing with consumer-pinned threshold keyrings, RFC 3161 dual-witness verification, workflow-provenance verification, closed-world corpus binding, and the spanning `receipt verify` command. The machinery arrives by extraction from three production systems that each built it independently (a signed statute corpus, pre-registered forecast records, an observation-ledger release chain). Where the source system has a verifier, extraction runs behind a differential gate: the extracted verifier must reproduce the source verifier's verdict, pass and fail alike, on the live production chain at a pinned commit before any system consumes the package. Where it has an incident to teach instead, the semantics arrive as a reviewed adaptation — the signing module's legacy-key generations come from the statute corpus's key-rotation incident. The gates have held end to end — the observation ledger consumes the package in production, with the differential harnesses re-proving equivalence on every package change; the `receipts/` directory carries the port diffs, pinned source hashes, and review records.
+This branch changes the CLI policy format and removes two standalone APIs. Published 0.6.x packages keep their existing interfaces. Use a checkout of this branch to try the examples below.
 
-## What it provides, and what is still arriving
+## What Receipt verifies
 
-Shipped:
-
-- `receipt.release_chain` — append-only hash-chained manifests over record sets: enumerated genesis, content-addressed links, immutable-prefix verification
-- `receipt.tsa` — RFC 3161 dual-witness verification against consumer-committed trust bundles and signer identities, with explicit unavailable-witness outcomes
-- `receipt.sign` — Ed25519 producer signatures verified against fingerprints pinned in the consumer's own committed code (shipped: ported ledger primitives, sign-side helpers, N-of-M keyrings with legacy verification generations — retired keys verify only when the caller says the material is history with `allow_legacy=True`, which `verify_threshold` requires at every call and `verify_any_generation` takes as its default; the package cannot tell history from new material; rotation by reviewed spec change)
-- `receipt.attest` — workflow-provenance verification with self-anchoring enforcement epochs and a full-history sweep over every protected-tree commit
+- `receipt.release_chain` checks hash-linked manifests, signed journal prefixes, producer signatures and RFC 3161 witnesses against the configured pins.
+- `receipt.sign` signs and verifies Ed25519 payloads. Both `verify_threshold` and `verify_any_generation` require `allow_legacy=False` for new records or `allow_legacy=True` to include retired keys when checking immutable history. The caller makes that distinction.
 - `receipt.canonical` — one byte stream per JSON value: canonical JSON with UTF-16 code-unit key order and ECMAScript number formatting. The promise covers values as `json.loads` returns them: exact built-in types, finite floats, integers that convert to finite ECMAScript Numbers, and strings with no explicit surrogate pair. Decoding alone does not ensure this numeric range: `1e400` decodes but canonical serialization refuses it. The module is a byte-identical copy of the pinned upstream serializer, so a subclass (whose own methods choose the bytes), an explicit surrogate pair (spelled apart from the character it encodes), and nesting past the interpreter's recursion limit (a `RecursionError`) behave as they do upstream
 - `receipt.append_gate` — a candidate change to an append-only ledger must extend the trusted base exactly: prefix retained, rows valid, releases untouched
 - `receipt.corpus` — closed-world binding of a witnessed journal to a committed tree object: every content file bound, every bound file present, every digest exact, and per-gate reproducibility tiers so a declaration is never mistaken for a verification
 - `receipt verify` — the outside auditor's command: a clone, commodity tools, one offline fail-closed verdict
 
-Arriving:
-
-- `receipt.ratchet` — shrink-only exception registries recomputed from live state; an excused failure that starts passing is an error until removed
-- `receipt.chronology` — record-vs-event ordering tiers: does witnessed time prove the record existed *ante quem* — before the event it predicts or observes?
-
-`receipt.corpus` and `receipt verify` are composition over the extracted modules rather than a fourth extraction: they add no cryptography and no trust anchors, and every cryptographic verdict they report comes from a module that passed its own differential gate. Their gate is a refusal battery — each way a published corpus can fail to be what it claims, exercised against a real chain with real signatures and configured RFC 3161 authorities.
+Use the producer's workflow verifier for build provenance. For example, verify
+[GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+separately. Receipt does not evaluate [in-toto statements](https://github.com/in-toto/attestation/tree/main/spec)
+or prove that a declared workflow ran.
 
 ## Using it
 
+From a checkout of Receipt, set `POLICY_SHA256` to the digest of a policy you reviewed independently. Point `--root` at the corpus clone.
+
 ```bash
-receipt verify --spec path/to/spec.py --commit HEAD
+uv run receipt verify --root /path/to/corpus --commit HEAD \
+  --policy /path/to/policy.json --expect-policy-sha256 "$POLICY_SHA256"
 ```
 
 The command selects a commit and prints its full commit and tree OIDs. The
 binding pass compares the witnessed journal with that tree's raw blob bytes;
 changes to the working tree or index do not change the selected subject.
 `--root` names the repository's top level. Without it, the top level is the
-nearest directory above the spec, as named, that holds `.git`; the command
+nearest directory above the policy, as named, that holds `.git`; the command
 refuses when a symlink lies on that walk, the top level included, since a link
 committed in the checkout could point it at another repository, or when the
-spec path resolves to a file other than the one the walk names, and asks for
+policy path resolves to a file other than the one the walk names, and asks for
 `--root`. A history comparison also needs the base commit in that repository:
 `--base-ref REF` requires `--expect-commit OID`.
 
-The auditor's out-of-band pins are `--expect-spec-sha256`, `--expect-commit`,
-`--expect-tree`, and `--expect-anchor-set`. The spec digest is checked before
-its Python code executes. An explicit anchor-set pin requires the spec pin;
-under a pinned spec, `VerificationSpec.anchor_set_sha256` can supply the
-anchor-set pin instead. The anchor bytes are compared before custody
-verification invokes OpenSSL. Without an effective anchor pin, the claim is
-"custody under the anchor set {digest} the verified tree carries"; without a
-spec pin, the verdict also does not establish that the spec's code was trusted.
+For a specific revision, supply `--expect-commit` or `--expect-tree`. To pin
+the anchor set, use `--expect-anchor-set` or include `anchor_set_sha256`
+in the pinned policy. A separate anchor pin requires a policy pin.
 
-### What `--spec` is
+### Migrating from 0.6
 
-`--spec` names a Python module that defines
-`SPEC = receipt.verify.VerificationSpec(...)`. The command executes that module
-in its own process to build the configuration every pass uses; it does not read
-it as data. Verification itself runs offline. Without `--expect-spec-sha256`, the
-code that runs is whatever the producer committed. It can change what the
-command prints and the exit status it returns, so the verdict is only as good
-as the spec the producer committed. Read the spec once, out of band, and pin
-its digest. A mismatch refuses with status 2 before the spec's code runs.
+1. Copy the reviewed values of `VerificationSpec` into a UTF-8 JSON object
+   with `"schema": "receipt-policy/v1"`. See the [test policy](tests/policy.json)
+   for all required fields. Its example fingerprints are placeholders. Supply
+   your own independently verified pins, paths, schemas and gate requirements.
+2. Write paths as normalized relative POSIX strings and tuples and sets as
+   arrays. Each anchor can include an `additional_signers` array of
+   `certificate_sha256` and `spki_sha256` pairs. Optional settings include
+   `name_repertoire` on both sections, `journal_row_capacity` on `corpus` and
+   the top-level anchor pin. Omit an unset anchor pin. An explicit `null` is invalid.
+   Missing required fields, unknown or repeated
+   fields, and files larger than 1 MiB fail before verification.
+3. Review and pin the new file's exact bytes. Formatting changes its SHA-256.
+   The CLI checks the digest before parsing. The old `--spec` and
+   `--expect-spec-sha256` spellings accept the same JSON and digest.
+   Python modules are never executed. Output keeps the `spec` key and stage.
+4. Compare the verified commit, tree, anchor set, covered paths and gate
+   requirements with your previous run. No change to signed records is needed.
+
+Callers of `receipt.attest` or `receipt.tsa` should keep their pinned 0.6.x
+verifier until they have a replacement for their specific workflow or
+timestamp policy. Release-chain timestamp checks stay in Receipt.
 
 ## Exit status
 
@@ -71,7 +76,7 @@ its digest. A mismatch refuses with status 2 before the spec's code runs.
 | --- | --- |
 | `0` | PASS: every pass the spec configures ran and succeeded. |
 | `1` | FAIL: verification ran and refused, or could not finish. That covers a failed custody, binding, declaration or history pass: a release object changed or deleted since `--base-ref`, a base that is not an ancestor of the commit, an `--expect-commit` or `--expect-tree` that is malformed or does not match, and a repository the reader refuses before comparing anything (a shallow clone, a `--commit` it does not hold, a `--root` that is not a repository's top level, a redirecting `GIT_*` variable). It also covers an aborted run and a verdict the command could not print. |
-| `2` | USAGE: the command refused before any pass ran, so nothing was verified. That covers an argument argparse rejects, `--base-ref` without `--expect-commit`, `--expect-anchor-set` without `--expect-spec-sha256`, an `--expect-spec-sha256` or `--expect-anchor-set` that is not a SHA-256 digest, a spec that cannot be loaded or does not match `--expect-spec-sha256`, a `--root` that does not exist or is not a directory, a `--spec` path that, without `--root`, goes through a symlink and so leaves the repository ambiguous, and a `--base-ref` that does not resolve to a commit. |
+| `2` | USAGE: the command refused before any pass ran, so nothing was verified. That covers an argument argparse rejects, `--base-ref` without `--expect-commit`, `--expect-anchor-set` without `--expect-policy-sha256`, an `--expect-policy-sha256` or `--expect-anchor-set` that is not a SHA-256 digest, a policy that cannot be loaded or does not match `--expect-policy-sha256`, a `--root` that does not exist or is not a directory, a `--policy` path that, without `--root`, goes through a symlink and so leaves the repository ambiguous, and a `--base-ref` that does not resolve to a commit. |
 
 With `--json`, every exit after argument parsing prints one JSON object with a
 `verdict` key, unless writing to stdout itself fails; the `receipt.cli`
@@ -101,25 +106,20 @@ which `actions/checkout` makes by default, before it reads the base, with status
 
 ## What this verdict speaks for
 
-Under a spec pinned with `--expect-spec-sha256`, a PASS establishes custody
-under the reported anchor set and binding of the witnessed journal to the named
-tree. An optional history pass establishes that every release object at the
-supplied base remains byte- and mode-identical. Without that pin, the spec's
-code ran inside the verifier, so the verdict and its exit status are only as
-good as the spec the producer committed. The verdict does not establish:
+A PASS establishes custody under the reported anchor set and binding of the
+witnessed journal to the selected tree. A successful history pass also
+establishes that every release object at the supplied base remains byte- and
+mode-identical. Without an independent policy pin, the producer can choose
+the scope of these checks. The verdict leaves several questions open.
 
-- that any declared gate actually passed;
-- that the encoded rules are a correct reading of the law;
-- that this clone holds the producer's newest release (`--base-ref` only bounds
-  staleness against a head the auditor recorded; newest needs an out-of-band
-  comparison);
-- that this is the only history the producer maintains (equivocation is
-  undetectable from a single clone; compare head digests out of band);
-- that the files in any checkout equal the verified tree.
+- Did the declared gates actually pass?
+- Do the rules express the law correctly?
+- Is this the latest release? Compare the head with an independent observation.
+- Has the producer shown everyone the same history? Compare head digests with other observers.
+- Do the files in a checkout match the verified tree?
 
-Without an effective anchor pin, it also does not establish that the anchor
-set is one the auditor trusts, and without a spec pin, that the spec's code was
-trusted. The direct `verify_release_chain` API speaks
+Without an effective anchor pin, the verdict does not establish that the
+auditor trusts the anchor set. The direct `verify_release_chain` API speaks
 for a directory as this process read it once; its caller carries the
 concurrent-writer residual. Commit-addressed callers use `run_verification`
 or `verify_append_gate`.
@@ -143,8 +143,7 @@ preflight refuses LibreSSL and OpenSSL below 3.0. Install OpenSSL (for example
 Use a repository containing the candidate and, when supplied, the base commit.
 Shallow clones cannot verify a base outside their boundary; this release
 refuses every shallow repository with `shallow repositories are unsupported`,
-including one whose requested commits are present, and `receipt.attest`'s
-history sweep refuses shallow and grafted repositories the same way. Use
+including one whose requested commits are present. Use
 `fetch-depth: 0` in GitHub Actions. LFS-tracked content roots are unsupported:
 verification reads the pointer blob, whose digest will not match a journal
 digest of the expanded content. Protected paths with transforming `filter`, `ident`, or
@@ -164,9 +163,8 @@ The public `receipt verify` and append-gate entries retain their refusal when
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, or
 `GIT_ALTERNATE_OBJECT_DIRECTORIES` is set. The object reader separately freezes
 its Git environment and explicitly selects the repository for its reads.
-`receipt.attest` drops every inherited `GIT_*` variable and runs git with
-`--no-replace-objects` and `core.commitGraph=false`, so its sweep reads the
-repository it is given, from its commit objects.
+
+To install the published version from PyPI, run the following command.
 
 ```bash
 uv pip install receipt
@@ -187,7 +185,8 @@ uv run pytest
 
 ## Design principle
 
-Trust anchors live in the consumer's committed code, never in runtime configuration a producer could swap. The package ships machinery; consumers pin roots.
+The consumer chooses the trust anchors. Auditors should keep an independent
+copy of the reviewed policy digest and the last verified commit.
 
 ## The name
 

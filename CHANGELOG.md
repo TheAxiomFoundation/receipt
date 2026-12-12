@@ -6,20 +6,27 @@ input the package used to accept, or accept for the wrong reason.
 
 ## 0.7.0 (unreleased)
 
-### Deep JSON and non-UTF-8 spec comments get the package's refusal (#109)
+### Narrow the verification API (breaking)
 
-Two refusals followed the interpreter rather than the input, so CPython 3.14
-and 3.15 gave some inputs a different refusal from 3.11-3.13. Each is now
-decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
+- `receipt verify --policy` and `load_spec` now read only UTF-8 JSON in
+  the [receipt-policy/v1 format](README.md#migrating-from-06). The command
+  checks `--expect-policy-sha256` before parsing. The old flag names remain
+  aliases. Recreate the policy from reviewed settings and pin its new bytes.
+- Remove the standalone `receipt.attest` workflow verifier and `receipt.tsa`
+  witness verifier. The release chain still checks signed timestamps. Keep
+  the pinned historical version for workflows that require those APIs.
+- `verify_any_generation` now requires the same explicit `allow_legacy`
+  keyword as `verify_threshold`. Pass `False` for new material. Pass `True`
+  only when retired keys may vouch for immutable history.
+
+### Bound JSON decoding across Python versions (#109)
 
 - Deep JSON. `json.loads` raises `RecursionError` at a depth the interpreter
   sets, and from 3.14 only where the thread's C stack runs out first: 3.14.7
   and 3.15.2 decode a 200,000-deep array in a thread with a 256 MB stack,
   where 3.13.9 raises, and the 3.15 CI runner decoded it in a test (#105).
-  `receipt.corpus` journal rows, the append gate's base prefix manifest, and
-  the `gh attestation verify` output `receipt.attest` logs an identity from
-  are now read by `receipt._bounded_json`, as the gate's candidate manifest
-  and rows, release-chain manifests and the TSA readers already were: at most
+  Corpus journal rows and the append gate's base prefix manifest now use
+  `receipt._bounded_json`, as release-chain manifests already did. It allows
   128 nested containers and 4,300 digits in an integer literal, whatever the
   interpreter. Its pure-Python depth scan now runs only on text holding more
   than 128 brackets, so a journal or ledger row of ordinary shape skips it.
@@ -42,65 +49,10 @@ decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
     <ref> immutable prefix manifest is not valid JSON`. New refusal: one
     shallower than the interpreter's limit was read, and when its three
     compared fields matched the candidate's the gate went on.
-  - gh output nested past 128 levels is unreadable output, so the log line
-    reads `<verified>`. Acceptance is still gh's exit status alone.
   - Not changed: the label naming a rewritten ledger row in a refusal is read
     with `json.loads`, deliberately, so a row nested past the running
     interpreter's stack can be labelled `(?)` on one version and by its id on
     another. The refusal itself does not change.
-- Non-UTF-8 spec comments. Up to 3.13 the compiler skips comment bytes, so a
-  spec whose only non-UTF-8 bytes were in comments compiled and `load_spec`
-  refused it as `spec is not valid UTF-8: <path>`. Under a declaration that
-  spells UTF-8 another way (`utf8`, `u8`, `UTF8` or `cp65001`) every compiler
-  from 3.11 decoded the whole file instead and `load_spec` reported `spec
-  module raised on load: <path>: 'utf-8' codec can't decode byte ...`; such a
-  spec now gets `spec is not valid UTF-8: <path>` as well. From 3.14 the
-  compiler refuses those bytes itself, and `load_spec` reported `spec module
-  raised on load: <path>: Non-UTF-8 code starting with ...`. `load_spec` now
-  decides that case before compiling anything: each non-UTF-8 byte stands in
-  as a character the file does not otherwise hold, and if that text compiles
-  under no codec declaration but UTF-8 with every such character in a comment,
-  the spec is refused as `spec is not valid UTF-8: <path>`, on every
-  interpreter and without executing it. A non-UTF-8 byte in code, a string or
-  a docstring, or beside another syntax error or a codec declaration the
-  compiler refuses, keeps the compiler's own refusal, whose words differ
-  between 3.13 and 3.14 as before. A declared codec other than UTF-8 keeps
-  `spec declares source encoding <codec>; ...`.
-  - Declared codecs beside non-UTF-8 comments (#111). A non-UTF-8 byte
-    in a comment above a Latin-1 declaration used to give `spec is not
-    valid UTF-8: <path>` on CPython 3.11.15 and 3.13.9. On 3.14.7 and
-    3.15.2 the refusal already named the codec. An auditor now sees
-    `spec declares source encoding iso8859-1; ...` across 3.11 through
-    3.15 for this layout and for the tested Latin-1 coding comment with
-    such a byte. The tested second-line GBK and Shift-JIS declarations
-    likewise give the declared codec, `gbk` or `shift_jis`, when the
-    original bytes compile. All these inputs were already refused.
-  - Private-use characters in comments (#111). A spec that used all
-    characters in U+E000-U+F8FF left the comment check without a marker.
-    For malformed UTF-8 in comments alone with no codec declaration,
-    CPython 3.11.15, 3.12.14 and 3.13.9 gave the loader's diagnostic
-    `spec is not valid UTF-8: <path>`. On 3.14.7 the loader reported
-    `spec module raised on load: <path>: Non-UTF-8 code ...`.
-    The check now looks for a spare character in U+F0000-U+FFFFD and
-    U+100000-U+10FFFD as well. When it finds one and the text otherwise
-    compiles, the loader reports `spec is not valid UTF-8: <path>`.
-    If the file uses every character in all three ranges, the compiler
-    still determines the wording. The loader refused these inputs before
-    execution in either case and still does.
-- Tests. The journal decode tests now expect the bounds' text, add a row one
-  level past the bound (which `json.loads` reads on every interpreter), and
-  pin a row at the bound as decoded. New tests cover a base manifest at, one
-  past and far past the bound; gh output at and one past it; and nine
-  comment layouts under the running compiler and under a stand-in for the
-  3.14 compiler, beside seven inputs that keep the compiler's refusal. The
-  UTF-8 comment test no longer compiles its spec as it stands, which 3.14
-  refuses, but with the comment's byte as UTF-8. The declared-codec tests
-  compile the original comment-only headers and check the refusal before
-  execution, including GBK and Shift-JIS sequences that byte substitution
-  would break (#111). Twelve more cases cover private-use characters in
-  strings, the last free marker and malformed bytes in strings. They check
-  both supplementary planes and refusal before execution with no marker
-  left under each compiler behavior.
 
 ### `AppendGateSpec` refuses a prefix schema pin that names no schema
 
@@ -227,70 +179,6 @@ empty revision, should read status 2 and `"stage": "base-ref"` instead. A
 caller that read `commit`, `tree`, `root` or `spec` from the JSON of such a
 run no longer gets them: the abort object carries none of them.
 
-### `receipt.tsa` states what the pending-class election settles (#50)
-
-The docstrings correct claims that overstated the election, and tests pin the
-behavior; the package behaves as before. An auditor can now read in
-`receipt.tsa`'s own reference that the election, in picking one supplemental
-candidate for each pending-only class, settles which occurrence answers for the
-class, not which of its keys a token showed. The reference also says what
-bounds the gap.
-
-- The module docstring said the election picks the newest occurrence
-  "because that is the anchor a witness will answer for once the transition
-  activates". For a v2 witness, only that occurrence can answer, since a v2
-  witness must name the newest active bundle; if that bundle drops the class,
-  none can. A legacy witness, with no transition pending, may name any active
-  single-anchor bundle, but only while `legacy_witness_bundle_id` names the
-  newest active bundle and that bundle configures a single anchor. So it can
-  answer under an occurrence the election passed over. The docstring now says
-  so.
-- `TsaSpec` said a signer that a new bundle replaces stops vouching for new
-  records once that bundle activates. The package enforces that rule by
-  requiring a v2-schema witness to name the newest active bundle, and the
-  docstring now names the legacy schema's exception. A test shows that
-  exception without any pending class.
-- The module docstring counts among its refusals "a pending bundle anchor
-  reusing an active anchor ID under a different code-pinned root", and says
-  such an anchor "must carry a supplemental outcome". Where no active
-  authority holds the anchor's keys, the anchor belongs to a pending-only
-  class, and the class's newest occurrence carries that outcome. When a later
-  bundle of the same transition files the class under another name, the newer
-  name carries it and the reused-ID anchor activates on it. If a producer also
-  offers an outcome for the reused ID, the package refuses it as not
-  introduced. (An anchor whose keys make it an active authority under a new
-  name needs no outcome, as before.) The docstring now says so, and tests pin
-  both version orders.
-- The docstring of `_supplemental_candidates` states the property and walks
-  through the two shapes from #50, `[C{S3}@v2, D{S3,S4}@v3, E{S3}@v4]` and
-  `[C{S3}@v2, C{S4}@v3]`. The occurrence the election picks need not allow
-  every key the others declare, and the occurrences it passes over activate
-  all the same. `_load_trust_bundle` bounds that gap: it refuses any bundle in
-  which an anchor's allowed signers differ from the identity the consumer's
-  spec pins, so no key the consumer did not pin can activate this way.
-- The docstring also records why the election doesn't take one candidate per
-  distinct key set. Any one allowed signer, or an unavailable declaration,
-  satisfies an outcome, so with one candidate per key set the outcomes still
-  wouldn't show every key. Under that rule, the package would again count one
-  authority twice, and a producer that renames and rotates in one transition
-  would owe one extra outcome for each further key set. Where the two rules
-  differ, no witness satisfies both.
-- The same docstring gave "already active, so it has nothing new to prove" as
-  the reason `_supplemental_candidates` skips an anchor. That holds for the
-  authority, not its keys: an active class that rotates to a key no anchor
-  held before contributes no candidate either, and `_load_trust_bundle` bounds
-  that gap the same way. The docstring now says so.
-- Tests pin both shapes with real tokens and, after activation, what can
-  reach an occurrence the election passed over. A Hypothesis property checks
-  the election against an independent oracle for every shape the classifier
-  admits. Each class nothing trusts yet contributes its newest occurrence and
-  no other, with that occurrence's own bundle and anchor, in any update order
-  and across version numbers of two digits. The property asks the classifier,
-  not the election, which shapes to admit. The election may refuse only with
-  the classifier's own refusal, so an election that wrongly refuses a shape
-  the classifier admits fails the property. A separate test requires the
-  classifier to admit both shapes.
-
 ### The append gate protects a manifest directory outside the release root (#87)
 
 An auditor can now conclude that an append-gate verdict speaks for the
@@ -392,69 +280,10 @@ through its own words and exception classes.
 - Design record: `docs/design/0.7-m1-protected-tree-policy.md`, with the two
   review rounds beside it.
 
-### Witness refusals: bounded cost, and named errors for caller mistakes (#89, #90)
+### Round witness times down to whole seconds (#90)
 
-The verifier accepts no input it refused before. What changes is what a
-refusal costs, which exception reports a caller's mistake, and one narrowing
-for callers that pass a non-mapping object, described below.
-
-- The verifier refuses a witness `tokenPath` whose path under the records
-  root is 4,096 bytes or longer before it resolves any path. No supported
-  platform can open such a pathname whole, so the verifier never read one.
-  Before, the refusal cost time quadratic in the component count (#89
-  measured 46 s at 100,000 components), and on Python 3.11 to 3.13 it then
-  raised `OSError` instead of refusing. It now gives the refusal a missing
-  token always had: `witness token is missing for <record>: <path>`. The
-  bound measures the path the spelling names, so the verifier still reads a
-  long spelling of a short path (`records/./././...`). The pinned-root and
-  trust-bundle loads apply the same bound and keep their own "missing"
-  wording.
-- A token path with one component longer than NAME_MAX gets that refusal too,
-  instead of `OSError` from `Path.is_file`.
-- The symlink walk over a path's components resolves each prefix once,
-  instead of resolving every parent from scratch. Between depths 100 and 400
-  the old walk's `stat`/`lstat` calls grew 14-fold; the new walk's grow
-  linearly, and a test holds them to at most 5-fold. A differential property
-  checks that the walk returns exactly what the old walk returned.
-- `verify_timestamp_token`, `verify_witness(trusted_bundles=...)`,
-  `verify_witness(transition_bundle_updates=...)`,
-  `verify_witness_step(prior_pending_updates=...)` and
-  `preferred_active_trust_bundle` refuse malformed caller arguments with
-  `TsaError` instead of `KeyError`, `TypeError`, `AttributeError` or
-  `ValueError`. Each check sits where main raised. The verifier checks every
-  `trusted_bundles` value before it loads any of them; it checks pending
-  updates only after it has loaded every active bundle, and it checks each
-  pending update's `path` in sorted order, after it has processed the updates
-  before it. New refusal texts:
-  `timestamp token bundle reference is not an object`,
-  `timestamp token bundle reference lacks <key>`,
-  `timestamp token bundle reference path is too large to compare`,
-  `timestamp token claim is not an object`,
-  `trusted TSA bundle <path> is not a bundle reference`,
-  `trusted TSA bundle is not a bundle reference: <value>` (a value that is
-  not a mapping; a mapping without `path` keeps main's
-  `TSA trust bundle path is not immutable/versioned: None`),
-  `trusted TSA bundle path is too large to compare`,
-  `pending TSA bundle update is not a bundle reference: <value>`,
-  `pending TSA bundle update path is too large to compare`,
-  `newest active TSA trust bundle is not a bundle reference: <value>` and
-  `newest active TSA trust bundle reference lacks <key>`. Where an existing
-  message names a caller value too large for `str()`, it shows
-  `<int too large to display>`. Bundle versions of any length now order
-  numerically, without `int()`. So a `trusted_bundles` key with a
-  5,000-digit version, which raised `ValueError`, now gets the verdict main
-  gives the same entries under a representable version: acceptance where
-  main accepts that shape.
-- `verify_timestamp_token` now requires its bundle reference and claim to be
-  `collections.abc.Mapping` objects, and so does `_bundle_for_claim` for each
-  `trusted_bundles` value a witness selects. Main read them with `[...]` and
-  `.get`, so it accepted a non-mapping object that answered those calls; the
-  verifier now refuses one (`timestamp token bundle reference is not an
-  object`, `timestamp token claim is not an object`, `trusted TSA bundle
-  <path> is not a bundle reference`). The signatures declare mappings, and no
-  caller in this repository passes anything else.
-- `-attime` is genTime floored to whole seconds, in the TSA verifier and the
-  release-chain verifier. `int(gen_time.timestamp())` truncated toward zero
+The release-chain verifier floors genTime to whole seconds for `-attime`.
+`int(gen_time.timestamp())` truncated toward zero
   and rounded through a float, so it was one second late before 1970
   (`19691231235959.5Z` gave 0, not -1) and at the top of the range
   (`99991231235958.999999Z` gave 253402300799, not 253402300798).

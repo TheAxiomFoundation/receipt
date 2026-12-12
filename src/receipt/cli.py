@@ -4,9 +4,8 @@ A clone, commodity tools, one offline fail-closed verdict. No network, no
 credentials, no service to ask. The loaded spec selects every configured key
 and anchor, and its SHA-256 is printed so that configuration can be quoted.
 Those bytes become auditor-owned trust only when the auditor supplies
-``--expect-spec-sha256``. Otherwise the spec is the producer's code, running
-in this process: the verdict treats the anchor set it proposes as untrusted
-and says the verdict is only as good as the spec the producer committed.
+``--expect-policy-sha256``. An unpinned policy selects checks without
+establishing that the auditor trusts those settings.
 
 The command exits with one of three statuses, :data:`EXIT_OK`,
 :data:`EXIT_FAIL` and :data:`EXIT_USAGE`, and :data:`EXIT_STATUS_HELP` lists
@@ -248,18 +247,8 @@ sixty-four characters now, and because a digest is a distinguisher rather
 than a proof, :func:`_bounded_payload` refuses outright if two keys in one
 object come out of the bound equal.
 
-The boundaries below catch ``BaseException``, because ``SystemExit`` is not an
-``Exception``: a spec or a pass that raised one exited the interpreter with a
-status of its own choosing and printed no verdict at all. ``KeyboardInterrupt``
-is the single deliberate exception — the operator's interrupt is not a verdict.
-
-Every promise above — at most one JSON object, the module's own text as the
-last line, a status the spec cannot choose — is about this module's code. The
-boundaries stop a spec that *raises*. They cannot stop spec code, which runs
-in this process, from writing to the streams, patching this module, or leaving
-the interpreter by other means. Only ``--expect-spec-sha256`` over a spec the
-auditor has read rules that out; without it, the verdict is only as good as
-the spec the producer committed, and the verdict says so.
+Verification catches ``BaseException`` except for the operator's interrupt.
+The command reads the policy as JSON and never executes it.
 """
 
 from __future__ import annotations
@@ -310,19 +299,17 @@ exit status:
      and a verdict the command could not print.
   {EXIT_USAGE}  USAGE: refused before any pass ran, so nothing was verified: an
      argument argparse rejects, --base-ref without --expect-commit,
-     --expect-anchor-set without --expect-spec-sha256, an --expect-spec-sha256
-     or --expect-anchor-set that is not a SHA-256 digest, a spec that cannot
-     be loaded or does not match --expect-spec-sha256, a --root that does not
-     exist or is not a directory, a --spec path that, without --root, goes
+     --expect-anchor-set without --expect-policy-sha256, an --expect-policy-sha256
+     or --expect-anchor-set that is not a SHA-256 digest, a policy that cannot
+     be loaded or does not match --expect-policy-sha256, a --root that does not
+     exist or is not a directory, a --policy path that, without --root, goes
      through a symlink and so leaves the repository ambiguous, or a
      --base-ref that does not resolve to a commit.
 
---spec is executed. It is a Python module, and this command runs it in its
-own process to build the configuration every pass uses. Without
---expect-spec-sha256 that code is whatever the producer committed, and it can
-change what this command prints and the status it exits with. Read the spec
-once, out of band, and pin its digest: a mismatch refuses with status {EXIT_USAGE}
-before the spec runs.
+--policy reads UTF-8 JSON. Pin the policy with --expect-policy-sha256
+to check its exact bytes before parsing. Without a pin the command cannot
+establish that the policy matches one the auditor trusts. The aliases
+--spec and --expect-spec-sha256 accept the same data and digest.
 """
 
 
@@ -349,23 +336,13 @@ def _build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     verify.add_argument(
-        "--spec",
-        required=True,
-        type=pathlib.Path,
-        help=(
-            "path to the verification spec, a Python module defining "
-            "SPEC = receipt.verify.VerificationSpec(...); this command executes "
-            "it in its own process, so pin it with --expect-spec-sha256"
-        ),
+        "--policy", "--spec", dest="spec", metavar="FILE", required=True,
+        type=pathlib.Path, help="read a receipt-policy/v1 JSON file",
     )
     verify.add_argument(
-        "--expect-spec-sha256",
-        default=None,
-        help=(
-            "require the exact spec source digest before its code executes; "
-            "without it the spec is producer code and the verdict is only as "
-            "good as the spec the producer committed"
-        ),
+        "--expect-policy-sha256", "--expect-spec-sha256",
+        dest="expect_spec_sha256", metavar="SHA256",
+        help="compare the policy digest before parsing",
     )
     verify.add_argument(
         "--root",
@@ -948,23 +925,7 @@ def _format_text(result: VerifyResult, *, encoding: str = "utf-8") -> str:
         )
         lines.append("  equal the verified tree.")
         if not result._spec_pinned:
-            # An unpinned spec is the producer's code, and it ran in this
-            # process: it could have changed this verdict and the exit status
-            # (L5 F2 of the 0.6.2 review). Say so in plain words rather than
-            # leave "was trusted" to read as a remark about which keys the
-            # spec chose.
-            lines.append(
-                "  It does NOT establish that the spec's code was trusted."
-            )
-            lines.append(
-                "  The spec is unpinned (no --expect-spec-sha256): its code ran "
-                "in this"
-            )
-            lines.append(
-                "  process and could have changed this verdict, so the verdict "
-                "is only as"
-            )
-            lines.append("  good as the spec the producer committed.")
+            lines.append("  The policy is unpinned. Check it against an independent digest.")
         if not result._anchor_set_pinned:
             lines.append(
                 "  It does NOT establish that the anchor set is one the "
@@ -1751,12 +1712,7 @@ def _refuse(as_json: bool, stage: str, message: str, code: int) -> int:
     stderr must not suppress the JSON either, which is why the two are
     guarded apart rather than together.
 
-    Both guards catch ``BaseException``, not ``Exception``: the streams are
-    whatever the executed spec left in ``sys.stderr`` and ``sys.stdout``, so
-    asking one for its encoding can raise ``SystemExit`` — and a refusal that
-    exits 0 with nothing printed is the one outcome this function exists to
-    prevent (peer review of the 0.5.2 release PR). ``KeyboardInterrupt`` is
-    re-raised, as at every other boundary.
+    Both guards handle errors from user-defined streams.
     """
 
     try:
@@ -1829,7 +1785,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _refuse(
             as_json,
             "arguments",
-            "--expect-anchor-set requires --expect-spec-sha256",
+            "--expect-anchor-set requires --expect-policy-sha256",
             EXIT_USAGE,
         )
 

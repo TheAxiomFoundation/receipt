@@ -89,7 +89,8 @@ def test_subclass_d1_to_d11_binding(signed_repo, monkeypatch, authority_calls,
     if case == 'clean':
         assert 'value' in result
         assert work['content_bytes'] == 104
-        assert work['path_bytes'] == 576
+        # Keep the frozen path budget apart from the renamed policy fixture.
+        assert work['path_bytes'] == 576 - len(b'spec.py') + len(b'policy.json')
 
 
 BARRIERS = (

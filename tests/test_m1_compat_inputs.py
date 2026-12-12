@@ -14,7 +14,7 @@ def test_spec_path_shape_golden(signed_repo, tmp_path, shape):
     if shape == "directory":
         path.mkdir()
     elif shape == "symlink":
-        path.symlink_to(signed_repo.root / "verification/spec.py")
+        path.symlink_to(signed_repo.root / "verification/policy.json")
     # record: retained boundary verify.py 336-345 (user spec path, not Git tree policy)
     assert_golden("input/spec/" + shape, outcome(lambda: load_spec(path)), ((tmp_path, "<ROOT>"),))
 

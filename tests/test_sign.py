@@ -1536,6 +1536,7 @@ def test_a_keyring_subclass_or_stand_in_cannot_reach_a_verifier() -> None:
                 keyring,  # type: ignore[arg-type]
                 domain=b"d",
                 label="r",
+                allow_legacy=True,
             )
         assert str(caught.value) == f"keyring must be a KeyringSpec, not {name}"
 
@@ -1564,7 +1565,8 @@ def test_verifiers_recheck_a_keyring_mutated_past_its_frozen_fields(
     for verify in (
         lambda: _verify_one_signer(keyring, first, legacy=True),
         lambda: verify_any_generation(
-            b"payload", bytes(64), {}, keyring, domain=b"d", label="r"
+            b"payload", bytes(64), {}, keyring, domain=b"d", label="r",
+            allow_legacy=True,
         ),
     ):
         with pytest.raises(SignError) as caught:
@@ -2529,6 +2531,7 @@ def test_verify_any_generation_current_first_then_legacy() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
         == "new-root"
     )
@@ -2542,6 +2545,7 @@ def test_verify_any_generation_current_first_then_legacy() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
         == "old-root"
     )
@@ -2558,6 +2562,7 @@ def test_verify_any_generation_current_first_then_legacy() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "signature does not verify under any keyring generation for record: "
@@ -2583,6 +2588,7 @@ def test_verify_any_generation_malformed_is_fatal() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "signature for record must be exactly 64 raw bytes; found=63"
@@ -2601,6 +2607,7 @@ def test_verify_any_generation_malformed_is_fatal() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "public key fingerprint mismatch for 'new-root' (spki-sha256): "
@@ -2632,6 +2639,7 @@ def test_verify_any_generation_validates_all_material_eagerly() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "public key fingerprint mismatch for 'old-root' (spki-sha256): "
@@ -2653,6 +2661,7 @@ def test_verify_any_generation_requires_material_and_threshold_one() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "verify_any_generation requires key material for every keyring key; "
@@ -2671,6 +2680,7 @@ def test_verify_any_generation_requires_material_and_threshold_one() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
 
     wide = KeyringSpec(
@@ -2691,51 +2701,14 @@ def test_verify_any_generation_requires_material_and_threshold_one() -> None:
             wide,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
 
 
-def test_verify_any_generation_allow_legacy_defaults_to_true() -> None:
-    """The keyword is additive: every 0.6.0 call site keeps its behavior.
-
-    ``verify_any_generation`` exists for immutable pre-rotation history, so
-    trying the retired generations is the default; the keyword only lets a
-    caller say the artifact is new material.
-    """
-
+def test_verify_any_generation_requires_explicit_legacy_choice() -> None:
     parameter = inspect.signature(verify_any_generation).parameters["allow_legacy"]
-    assert parameter.default is True
+    assert parameter.default is inspect.Parameter.empty
     assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
-
-    material, keyring = _rotated_keyring()
-    payload = b"artifact"
-    domain = b"consumer/v1\0"
-    public_keys = {
-        "new-root": material["new-root"][1],
-        "old-root": material["old-root"][1],
-    }
-    legacy_signature = sign_payload(material["old-root"][0], payload, domain=domain)
-
-    # Unstated and stated True are the same call.
-    for call in (
-        lambda: verify_any_generation(
-            payload,
-            legacy_signature,
-            public_keys,
-            keyring,
-            domain=domain,
-            label="record",
-        ),
-        lambda: verify_any_generation(
-            payload,
-            legacy_signature,
-            public_keys,
-            keyring,
-            domain=domain,
-            label="record",
-            allow_legacy=True,
-        ),
-    ):
-        assert call() == "old-root"
 
 
 def test_verify_any_generation_allow_legacy_false_refuses_retired_keys() -> None:
@@ -2896,6 +2869,7 @@ def test_rotation_round_trip_story() -> None:
             ring_v1,
             domain=domain,
             label="release",
+            allow_legacy=True,
         )
         == "root-2026a"
     )
@@ -2920,6 +2894,7 @@ def test_rotation_round_trip_story() -> None:
             ring_v2,
             domain=domain,
             label="release",
+            allow_legacy=True,
         )
         == "root-2026a"
     )
@@ -3022,6 +2997,7 @@ def test_verify_any_generation_attempt_order_is_declaration_order(
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
         == "aa-legacy"
     )
@@ -3039,6 +3015,7 @@ def test_verify_any_generation_attempt_order_is_declaration_order(
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert calls == ["zz-current", "aa-legacy"]
     assert str(caught.value) == (
@@ -3059,6 +3036,7 @@ def test_verify_any_generation_attempt_order_is_declaration_order(
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
         == "zz-current"
     )
@@ -3127,6 +3105,7 @@ def test_presented_key_ids_of_mixed_type_refuse_as_sign_errors() -> None:
         verify_any_generation(
             b"p", signature, {1: public_a},  # type: ignore[dict-item]
             ring, domain=b"", label="r",
+            allow_legacy=True,
         )
 
 
@@ -3154,7 +3133,8 @@ def test_a_bytes_subclass_signature_is_refused_for_its_type() -> None:
     ring = KeyringSpec((KeySpec("a", spki_sha256(public_key), "spki-sha256"),), 1)
     with pytest.raises(SignError) as caught:
         verify_any_generation(
-            b"p", signature, {"a": public_key}, ring, domain=b"", label="r"
+            b"p", signature, {"a": public_key}, ring, domain=b"", label="r",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "signature for r must be exactly 64 raw bytes; "
@@ -3381,18 +3361,10 @@ def test_an_unreadable_producer_public_key_is_a_sign_error(
         key.chmod(0o600)
 
 
-def test_the_retired_key_claim_names_the_default_that_makes_it_conditional() -> None:
-    """0.6.2 review, L7 finding 12: "retired keys verify immutable history
-    only" was unconditional, but ``verify_any_generation`` tries retired keys
-    unless the caller says ``allow_legacy=False`` (the default is intended
-    and pinned elsewhere). The README and the module now say the condition."""
-
+def test_document_the_explicit_legacy_choice() -> None:
     readme = (pathlib.Path(__file__).resolve().parents[1] / "README.md").read_text(
         encoding="utf-8"
     )
     line = next(item for item in readme.splitlines() if item.startswith("- `receipt.sign`"))
-    assert "retired keys verify immutable history only" not in line
-    assert "`verify_any_generation` takes as its default" in line
-    module_doc = " ".join((sign_module.__doc__ or "").split())
-    assert "Legacy keys can vouch only where the caller explicitly" not in module_doc
-    assert "a caller who says nothing gets legacy verification" in module_doc
+    assert "allow_legacy=True" in line and "allow_legacy=False" in line
+    assert "explicit choice" in (sign_module.__doc__ or "")
