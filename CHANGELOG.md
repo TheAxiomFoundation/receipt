@@ -66,12 +66,21 @@ decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
   compiler refuses, keeps the compiler's own refusal, whose words differ
   between 3.13 and 3.14 as before. A declared codec other than UTF-8 keeps
   `spec declares source encoding <codec>; ...`.
-  - Not changed: a non-UTF-8 byte in a first-line comment above a
-    second-line declaration of another codec is still read differently by
-    `tokenize.detect_encoding`, so 3.11.15 and 3.13.9 refuse that spec as
-    not valid UTF-8 and 3.14.7 and 3.15.2 by its declared codec. A spec
-    that already holds every private-use character from U+E000 to U+F8FF
-    leaves no stand-in character, and keeps the compiler's own refusal.
+  - Declared codecs beside non-UTF-8 comments (#111). A non-UTF-8 byte
+    in a comment above a Latin-1 declaration used to give `spec is not
+    valid UTF-8: <path>` on CPython 3.11.15 and 3.13.9. On 3.14.7 and
+    3.15.2 the refusal already named the codec. An auditor now sees
+    `spec declares source encoding iso8859-1; ...` across 3.11 through
+    3.15 for this layout and for the tested Latin-1 coding comment with
+    such a byte. The tested second-line GBK and Shift-JIS declarations
+    likewise give the declared codec, `gbk` or `shift_jis`, when the
+    original bytes compile. All these inputs were already refused.
+  - Not changed: a spec containing every character in U+E000-U+F8FF
+    leaves no stand-in for the comment check. For the comment-only case
+    with no declaration, CPython 3.11.15, 3.12.14 and 3.13.9 compile the
+    bytes and `load_spec` reports `spec is not valid UTF-8: <path>`.
+    On 3.14.7 the compiler refuses the bytes and `load_spec` reports
+    `spec module raised on load: <path>: Non-UTF-8 code ...`.
     All of these are refusals before the spec executes.
 - Tests. The journal decode tests now expect the bounds' text, add a row one
   level past the bound (which `json.loads` reads on every interpreter), and
@@ -80,7 +89,10 @@ decided by the package, and CI tests 3.14 and 3.15 beside 3.11-3.13.
   comment layouts under the running compiler and under a stand-in for the
   3.14 compiler, beside seven inputs that keep the compiler's refusal. The
   UTF-8 comment test no longer compiles its spec as it stands, which 3.14
-  refuses, but with the comment's byte as UTF-8.
+  refuses, but with the comment's byte as UTF-8. The declared-codec tests
+  compile the original comment-only headers and check the refusal before
+  execution, including GBK and Shift-JIS sequences that byte substitution
+  would break (#111).
 
 ### `AppendGateSpec` refuses a prefix schema pin that names no schema
 

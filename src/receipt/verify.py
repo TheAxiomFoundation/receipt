@@ -100,20 +100,35 @@ def _custody_state_error(finding) -> ReleaseChainError:
 
 
 def _declared_source_encoding(source: bytes) -> str | None:
-    """Return the codec a PEP 263 declaration in ``source`` names, if any.
+    """Return the source codec reported by :func:`tokenize.detect_encoding`.
 
     CPython's compiler translates ``\r\n`` and a lone ``\r`` to ``\n``
-    before it looks for the declaration on the first two lines, and
-    :func:`tokenize.detect_encoding` does not, so the same translation is
-    applied first. ``None`` means the declaration is one the compiler itself
-    refuses; compiling the bytes then reports that refusal in its own words.
+    before looking for a PEP 263 declaration on the first two lines, so the
+    detection reader does the same. Read the original header first because
+    replacing bytes can break a valid multibyte sequence. If detection raises
+    ``SyntaxError``, retry with ASCII ``?`` for each malformed UTF-8 byte that
+    could hide the declaration (#111). The retry is for diagnosis only.
+    Compilation and UTF-8 validation use the original bytes. Return ``None``
+    if both reads raise ``SyntaxError``.
     """
 
     translated = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    lines = io.BytesIO(translated)
+
     try:
-        encoding, _lines = tokenize.detect_encoding(io.BytesIO(translated).readline)
+        encoding, _lines = tokenize.detect_encoding(lines.readline)
     except SyntaxError:
-        return None
+        lines.seek(0)
+
+        def read_replaced_line() -> bytes:
+            return lines.readline().decode("utf-8", "surrogateescape").encode(
+                "utf-8", "replace"
+            )
+
+        try:
+            encoding, _lines = tokenize.detect_encoding(read_replaced_line)
+        except SyntaxError:
+            return None
     return codecs.lookup(encoding).name
 
 
