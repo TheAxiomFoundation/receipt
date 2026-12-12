@@ -3,14 +3,22 @@
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
+from dataclasses import asdict, replace
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 import pytest
 from hypothesis import given, strategies as st
 
+from corpus_fixture import corpus_spec
 from receipt.cli import main
-from receipt.verify import MAX_POLICY_BYTES, VerifySpecError, load_spec
+from receipt.release_chain import PinnedSigner
+from receipt.verify import (
+    MAX_POLICY_BYTES,
+    VerificationSpec,
+    VerifySpecError,
+    load_spec,
+)
 
 
 @pytest.mark.parametrize("module", ["attest", "tsa"])
@@ -84,15 +92,38 @@ def test_policy_refuses_invalid_data(tmp_path, source, reason):
         load_spec(path)
 
 
-def test_policy_retains_responder_pairs(tmp_path):
-    policy = json.loads(POLICY)
-    anchor = policy["chain"]["anchors"]["alpha"]
-    anchor["additional_signers"] = [
-        {"certificate_sha256": "e" * 64, "spki_sha256": "f" * 64}
-    ]
+def test_migration_preserves_the_whole_verification_spec(tmp_path):
+    """A reviewed Python spec with all optional fields set survives translation."""
     path = tmp_path / "policy.json"
-    path.write_text(json.dumps(policy))
-    loaded = load_spec(path).verification.chain.anchors["alpha"]
-    (signer,) = loaded.additional_signers
-    assert signer.certificate_sha256 == "e" * 64
-    assert signer.spki_sha256 == "f" * 64
+    path.write_bytes(POLICY)
+    chain = load_spec(path).verification.chain
+    responder = PinnedSigner(certificate_sha256="e" * 64, spki_sha256="f" * 64)
+    anchor = replace(chain.anchors["alpha"], additional_signers=(responder,))
+    original = VerificationSpec(
+        name="migration",
+        chain=replace(chain, anchors={"alpha": anchor}, name_repertoire="posix-bytes"),
+        corpus=corpus_spec(name_repertoire="posix-bytes", journal_row_capacity=1234),
+        anchor_set_sha256="1" * 64,
+    )
+
+    def encode(value):
+        if isinstance(value, PurePosixPath):
+            return value.as_posix()
+        if isinstance(value, frozenset):
+            return sorted(value)
+        raise TypeError(type(value))
+
+    document = asdict(original)
+    del document["journal_relative"]  # Derived from the chain, never supplied.
+    document["schema"] = "receipt-policy/v1"
+    raw = json.dumps(document, default=encode).encode()
+    path.write_bytes(raw)
+    loaded = load_spec(path, expect_sha256=hashlib.sha256(raw).hexdigest())
+    assert loaded.verification == original
+
+
+def test_unset_anchor_pin_must_be_omitted(tmp_path):
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(dict(json.loads(POLICY), anchor_set_sha256=None)))
+    with pytest.raises(VerifySpecError, match="anchor_set_sha256"):
+        load_spec(path)

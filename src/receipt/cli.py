@@ -299,10 +299,10 @@ exit status:
      and a verdict the command could not print.
   {EXIT_USAGE}  USAGE: refused before any pass ran, so nothing was verified: an
      argument argparse rejects, --base-ref without --expect-commit,
-     --expect-anchor-set without --expect-spec-sha256, an --expect-spec-sha256
-     or --expect-anchor-set that is not a SHA-256 digest, a spec that cannot
-     be loaded or does not match --expect-spec-sha256, a --root that does not
-     exist or is not a directory, a --spec path that, without --root, goes
+     --expect-anchor-set without --expect-policy-sha256, an --expect-policy-sha256
+     or --expect-anchor-set that is not a SHA-256 digest, a policy that cannot
+     be loaded or does not match --expect-policy-sha256, a --root that does not
+     exist or is not a directory, a --policy path that, without --root, goes
      through a symlink and so leaves the repository ambiguous, or a
      --base-ref that does not resolve to a commit.
 
@@ -1785,7 +1785,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _refuse(
             as_json,
             "arguments",
-            "--expect-anchor-set requires --expect-spec-sha256",
+            "--expect-anchor-set requires --expect-policy-sha256",
             EXIT_USAGE,
         )
 

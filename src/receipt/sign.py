@@ -849,9 +849,9 @@ def verify_any_generation(
     For single-signature envelopes whose key identifier does not name the
     signing generation (the artifact is immutable history; the keyring has
     rotated under it). Current keys are tried first in declaration order,
-    then legacy keys in declaration order. Key material is required for every
-    keyring key and is fingerprint-checked up front; malformed input of any
-    kind is immediately fatal, and only a clean signature mismatch under a
+    then legacy keys in declaration order. Supply key material for every key eligible
+    under ``allow_legacy``. Fingerprints are checked up front. Malformed input
+    is immediately fatal, and only a clean signature mismatch under a
     validated key falls through to the next generation. Returns the key_id
     that vouched, so consumers log which generation verified the artifact.
 

@@ -3389,9 +3389,7 @@ def test_a_manifest_count_past_the_number_range_is_not_canonical(
 
 
 # ---------------------------------------------------------------------------
-# Time bounds at the ends of the datetime range: the release-chain
-# counterpart of the L2 F3 fix in receipt.tsa (found by the adversarial sweep
-# over this branch).
+# Time bounds at the ends of the datetime range.
 
 
 def _resign_genesis_alone(

@@ -1389,10 +1389,9 @@ def verify_release_receipts(
         for tsa, receipt_path in receipt_paths.items()
     }
     created_at = parse_created_at(manifest["createdAtUtc"])
-    # Both bounds below are differences of instants, as in
-    # receipt.tsa.validate_token_time: `created_at - skew` has no datetime
-    # for a manifest created in the first `skew` seconds of year 1, and a
-    # skew too large for a timedelta raised OverflowError on its own.
+    # Compare differences of instants. Subtracting skew from created_at
+    # could produce a time outside the datetime range
+    # near the start of year 1.
     skew = _allowance(clock_skew_seconds)
     release_index = manifest["releaseIndex"]
     for tsa, gen_time in receipt_times.items():

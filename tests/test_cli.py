@@ -1815,7 +1815,7 @@ def test_refuses_a_symlinked_spec(
         (["--base-ref", "main"], "--base-ref requires --expect-commit"),
         (
             ["--expect-anchor-set", "0" * 64],
-            "--expect-anchor-set requires --expect-spec-sha256",
+            "--expect-anchor-set requires --expect-policy-sha256",
         ),
     ],
 )
@@ -5567,15 +5567,15 @@ EXIT_PATH_DOCS = {
     "unheld-commit": "a --commit it does not hold",
     "root-not-top-level": "a --root that is not a repository's top level",
     "dependency": "--base-ref without --expect-commit",
-    "anchor-pin-dependency": "--expect-anchor-set without --expect-spec-sha256",
-    "spec-pin": "does not match --expect-spec-sha256",
+    "anchor-pin-dependency": "--expect-anchor-set without --expect-policy-sha256",
+    "spec-pin": "does not match --expect-policy-sha256",
     "non-digest-spec-pin": (
-        "an --expect-spec-sha256 or --expect-anchor-set that is not a SHA-256 digest"
+        "an --expect-policy-sha256 or --expect-anchor-set that is not a SHA-256 digest"
     ),
     "non-digest-anchor-pin": (
-        "an --expect-spec-sha256 or --expect-anchor-set that is not a SHA-256 digest"
+        "an --expect-policy-sha256 or --expect-anchor-set that is not a SHA-256 digest"
     ),
-    "spec-raises": "a spec that cannot be loaded",
+    "spec-raises": "a policy that cannot be loaded",
     "root": "a --root that does not exist or is not a directory",
     "base-ref": "a --base-ref that does not resolve to a commit",
     "empty-base-ref": "a --base-ref that does not resolve to a commit",
@@ -5638,7 +5638,7 @@ EXIT_PATHS_TESTED_ELSEWHERE = {
     "an argument argparse rejects": (
         EXIT_USAGE, "test_argparse_refusals_exit_with_the_usage_status"
     ),
-    "a --spec path that, without --root, goes through a symlink and so leaves "
+    "a --policy path that, without --root, goes through a symlink and so leaves "
     "the repository ambiguous": (
         EXIT_USAGE, "test_default_root_refuses_a_spec_named_through_a_committed_symlink"
     ),

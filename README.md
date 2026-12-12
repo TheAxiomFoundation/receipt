@@ -54,7 +54,8 @@ in the pinned policy. A separate anchor pin requires a policy pin.
    arrays. Each anchor can include an `additional_signers` array of
    `certificate_sha256` and `spki_sha256` pairs. Optional settings include
    `name_repertoire` on both sections, `journal_row_capacity` on `corpus` and
-   the top-level anchor pin. Missing required fields, unknown or repeated
+   the top-level anchor pin. Omit an unset anchor pin. An explicit `null` is invalid.
+   Missing required fields, unknown or repeated
    fields, and files larger than 1 MiB fail before verification.
 3. Review and pin the new file's exact bytes. Formatting changes its SHA-256.
    The CLI checks the digest before parsing. The old `--spec` and
@@ -75,7 +76,7 @@ timestamp policy. Release-chain timestamp checks stay in Receipt.
 | --- | --- |
 | `0` | PASS: every pass the spec configures ran and succeeded. |
 | `1` | FAIL: verification ran and refused, or could not finish. That covers a failed custody, binding, declaration or history pass: a release object changed or deleted since `--base-ref`, a base that is not an ancestor of the commit, an `--expect-commit` or `--expect-tree` that is malformed or does not match, and a repository the reader refuses before comparing anything (a shallow clone, a `--commit` it does not hold, a `--root` that is not a repository's top level, a redirecting `GIT_*` variable). It also covers an aborted run and a verdict the command could not print. |
-| `2` | USAGE: the command refused before any pass ran, so nothing was verified. That covers an argument argparse rejects, `--base-ref` without `--expect-commit`, `--expect-anchor-set` without `--expect-spec-sha256`, an `--expect-spec-sha256` or `--expect-anchor-set` that is not a SHA-256 digest, a spec that cannot be loaded or does not match `--expect-spec-sha256`, a `--root` that does not exist or is not a directory, a `--spec` path that, without `--root`, goes through a symlink and so leaves the repository ambiguous, and a `--base-ref` that does not resolve to a commit. |
+| `2` | USAGE: the command refused before any pass ran, so nothing was verified. That covers an argument argparse rejects, `--base-ref` without `--expect-commit`, `--expect-anchor-set` without `--expect-policy-sha256`, an `--expect-policy-sha256` or `--expect-anchor-set` that is not a SHA-256 digest, a policy that cannot be loaded or does not match `--expect-policy-sha256`, a `--root` that does not exist or is not a directory, a `--policy` path that, without `--root`, goes through a symlink and so leaves the repository ambiguous, and a `--base-ref` that does not resolve to a commit. |
 
 With `--json`, every exit after argument parsing prints one JSON object with a
 `verdict` key, unless writing to stdout itself fails; the `receipt.cli`
@@ -162,6 +163,8 @@ The public `receipt verify` and append-gate entries retain their refusal when
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, or
 `GIT_ALTERNATE_OBJECT_DIRECTORIES` is set. The object reader separately freezes
 its Git environment and explicitly selects the repository for its reads.
+
+To install the published version from PyPI, run the following command.
 
 ```bash
 uv pip install receipt
