@@ -580,25 +580,38 @@ def test_non_utf8_bytes_outside_comments_keep_the_compilers_refusal(
         pytest.param(
             b"# \x82\xa0\n# coding: shift_jis\n", "shift_jis", id="shift-jis-comment-first"
         ),
+        # Replacing the first non-ASCII byte leaves a dangling lead byte.
+        pytest.param(b"# \x81\xe4\xb8\xad\n# coding: gbk\n", "gbk", id="gbk-alignment"),
+        pytest.param(
+            b"# \x81\xe3\x81\x82\n# coding: shift_jis\n",
+            "shift_jis",
+            id="shift-jis-alignment",
+        ),
     ],
 )
 def test_a_declared_codec_keeps_its_refusal_beside_non_utf8_comment_bytes(
-    tmp_path: pathlib.Path, header: bytes, codec: str
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, header: bytes, codec: str
 ) -> None:
     """Name the codec before execution when either header line has bad UTF-8 (#111)."""
 
-    marker = tmp_path / "spec-executed"
-    source = header + _runs(marker) + SPEC_SOURCE
-    path = _spec_file(tmp_path, source)
+    path = _spec_file(tmp_path, header).resolve()
+    header.decode(codec, errors="strict")
+    with pytest.raises(UnicodeDecodeError):
+        header.decode("utf-8", errors="strict")
+    compile(header, str(path), "exec", dont_inherit=True)
+
+    def unexpected_exec(*args: object) -> None:
+        pytest.fail("load_spec executed a spec with a non-UTF-8 declaration")
+
+    monkeypatch.setattr(verify_module, "exec", unexpected_exec, raising=False)
 
     with pytest.raises(VerifySpecError) as caught:
         load_spec(path)
 
     assert str(caught.value) == (
         f"spec declares source encoding {codec}; a spec must be UTF-8 so it "
-        f"executes as the text a reviewer reads: {path.resolve()}"
+        f"executes as the text a reviewer reads: {path}"
     )
-    assert not marker.exists()
 
 
 @pytest.mark.parametrize("bypass_declaration_check", [False, True])
