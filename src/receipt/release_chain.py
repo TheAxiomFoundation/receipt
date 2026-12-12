@@ -40,7 +40,7 @@ from typing import Any, Literal
 
 from receipt import _bounded_json as bounded_json
 from receipt import sign as _sign
-from receipt import tsa as _tsa
+from receipt import _tsa
 from receipt._names import (
     NamePolicyError,
     ascii_fold_text,
@@ -273,7 +273,10 @@ class ChainSpec:
         text tried to slice a prefix off ``None``. An empty ``anchors``
         mapping is the same shape of hole: the receipt-set equality check
         passes vacuously, no witness is ever verified, and the verdict
-        reports "the 0 pinned RFC 3161 authorities". A spec that pins
+        reports "the 0 pinned RFC 3161 authorities". ``schema_version`` has
+        the same hole: ``validate_manifest_schema`` accepts a manifest whose
+        ``schemaVersion`` equals it, so an empty pin passes an empty schema
+        and a ``None`` pin passes a null one. A spec that pins
         nothing is a configuration error, not a policy, and it refuses here
         rather than producing a verdict that reads like custody.
         """
@@ -291,6 +294,7 @@ class ChainSpec:
         except NamePolicyError as exc:
             raise ReleaseChainError(str(exc)) from exc
         _sha256(self.producer_spki_sha256, "ChainSpec producer_spki_sha256")
+        _strict_string(self.schema_version, "ChainSpec schema_version")
         if not isinstance(self.anchors, Mapping) or not self.anchors:
             raise ReleaseChainError(
                 "ChainSpec anchors must be a non-empty mapping of TSA name to "
@@ -1389,10 +1393,9 @@ def verify_release_receipts(
         for tsa, receipt_path in receipt_paths.items()
     }
     created_at = parse_created_at(manifest["createdAtUtc"])
-    # Both bounds below are differences of instants, as in
-    # receipt.tsa.validate_token_time: `created_at - skew` has no datetime
-    # for a manifest created in the first `skew` seconds of year 1, and a
-    # skew too large for a timedelta raised OverflowError on its own.
+    # Compare differences of instants. Subtracting skew from created_at
+    # could produce a time outside the datetime range
+    # near the start of year 1.
     skew = _allowance(clock_skew_seconds)
     release_index = manifest["releaseIndex"]
     for tsa, gen_time in receipt_times.items():
@@ -1423,10 +1426,16 @@ def _verifier_instant(now: datetime) -> datetime:
     postdating its verifier time under ``TZ=Asia/Tokyo``; an aware ``now``
     outside years 1 to 9999 raised ``OverflowError``; and the current time
     took the place of a non-datetime that Python treats as false (``0``,
-    ``""``) (reviews of #98). This reads it as ``receipt.tsa`` reads its
-    verification time: one reading of the offset, and a refusal by name when
-    the time names no instant. Each entry point reads it before it reads a
+    ``""``) (reviews of #98). Read the offset once and refuse a time that
+    names no instant. Each entry point reads it before it reads a
     file or runs OpenSSL, and passes the UTC instant on.
+
+    An exception a tzinfo raises from ``utcoffset``
+    refuses by name only if it is a ``ValueError`` or ``TypeError``, which
+    Python cannot tell from the ones ``datetime`` raises for an offset it
+    rejects. Any other exception propagates as raised: it is the caller's
+    code failing, not a time this module could decide (independent review
+    of #98).
     """
 
     try:

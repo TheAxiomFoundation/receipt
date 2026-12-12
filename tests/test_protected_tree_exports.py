@@ -253,7 +253,7 @@ def test_risk9_cli_command_golden_bytes(signed_repo, tmp_path, mode):
 def test_cli_complete_stdout_and_stderr_bytes_match_old_selector(signed_repo, tmp_path, fault):
     commit = signed_repo.commit((("releases/link", "120000"),) if fault == "export-link" else ())
     source = Path(__file__).resolve().parents[1]
-    command = ["verify", "--spec", str(signed_repo.root / "verification/spec.py"),
+    command = ["verify", "--spec", str(signed_repo.root / "verification/policy.json"),
                "--root", str(signed_repo.root), "--commit", commit, "--json"]
     results = []
     for old in (True, False):

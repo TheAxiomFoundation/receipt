@@ -48,7 +48,7 @@ def rotated_chain(tmp_path: pathlib.Path) -> tuple[pathlib.Path, ChainSpec, Loca
     root = tmp_path / "corpus"
     workspace = tmp_path / "workspace"
     build_corpus(root, workspace, commit=False)
-    spec = load_spec(root / "verification" / "spec.py").verification.chain
+    spec = load_spec(root / "verification" / "policy.json").verification.chain
     original = workspace / "alpha"
     source = LocalTsa(
         name="alpha",

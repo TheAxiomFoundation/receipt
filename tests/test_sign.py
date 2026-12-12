@@ -7,6 +7,7 @@ unit, property, and round-trip tests only.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import inspect
 import itertools
@@ -1538,6 +1539,7 @@ def test_a_keyring_subclass_or_stand_in_cannot_reach_a_verifier() -> None:
                 keyring,  # type: ignore[arg-type]
                 domain=b"d",
                 label="r",
+                allow_legacy=True,
             )
         assert str(caught.value) == f"keyring must be a KeyringSpec, not {name}"
 
@@ -1566,7 +1568,8 @@ def test_verifiers_recheck_a_keyring_mutated_past_its_frozen_fields(
     for verify in (
         lambda: _verify_one_signer(keyring, first, legacy=True),
         lambda: verify_any_generation(
-            b"payload", bytes(64), {}, keyring, domain=b"d", label="r"
+            b"payload", bytes(64), {}, keyring, domain=b"d", label="r",
+            allow_legacy=True,
         ),
     ):
         with pytest.raises(SignError) as caught:
@@ -2531,6 +2534,7 @@ def test_verify_any_generation_current_first_then_legacy() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
         == "new-root"
     )
@@ -2544,6 +2548,7 @@ def test_verify_any_generation_current_first_then_legacy() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
         == "old-root"
     )
@@ -2560,6 +2565,7 @@ def test_verify_any_generation_current_first_then_legacy() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "signature does not verify under any keyring generation for record: "
@@ -2585,6 +2591,7 @@ def test_verify_any_generation_malformed_is_fatal() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "signature for record must be exactly 64 raw bytes; found=63"
@@ -2603,6 +2610,7 @@ def test_verify_any_generation_malformed_is_fatal() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "public key fingerprint mismatch for 'new-root' (spki-sha256): "
@@ -2634,6 +2642,7 @@ def test_verify_any_generation_validates_all_material_eagerly() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "public key fingerprint mismatch for 'old-root' (spki-sha256): "
@@ -2655,6 +2664,7 @@ def test_verify_any_generation_requires_material_and_threshold_one() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "verify_any_generation requires key material for every keyring key; "
@@ -2673,6 +2683,7 @@ def test_verify_any_generation_requires_material_and_threshold_one() -> None:
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
 
     wide = KeyringSpec(
@@ -2693,51 +2704,14 @@ def test_verify_any_generation_requires_material_and_threshold_one() -> None:
             wide,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
 
 
-def test_verify_any_generation_allow_legacy_defaults_to_true() -> None:
-    """The keyword is additive: every 0.6.0 call site keeps its behavior.
-
-    ``verify_any_generation`` exists for immutable pre-rotation history, so
-    trying the retired generations is the default; the keyword only lets a
-    caller say the artifact is new material.
-    """
-
+def test_verify_any_generation_requires_explicit_legacy_choice() -> None:
     parameter = inspect.signature(verify_any_generation).parameters["allow_legacy"]
-    assert parameter.default is True
+    assert parameter.default is inspect.Parameter.empty
     assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
-
-    material, keyring = _rotated_keyring()
-    payload = b"artifact"
-    domain = b"consumer/v1\0"
-    public_keys = {
-        "new-root": material["new-root"][1],
-        "old-root": material["old-root"][1],
-    }
-    legacy_signature = sign_payload(material["old-root"][0], payload, domain=domain)
-
-    # Unstated and stated True are the same call.
-    for call in (
-        lambda: verify_any_generation(
-            payload,
-            legacy_signature,
-            public_keys,
-            keyring,
-            domain=domain,
-            label="record",
-        ),
-        lambda: verify_any_generation(
-            payload,
-            legacy_signature,
-            public_keys,
-            keyring,
-            domain=domain,
-            label="record",
-            allow_legacy=True,
-        ),
-    ):
-        assert call() == "old-root"
 
 
 def test_verify_any_generation_allow_legacy_false_refuses_retired_keys() -> None:
@@ -2898,6 +2872,7 @@ def test_rotation_round_trip_story() -> None:
             ring_v1,
             domain=domain,
             label="release",
+            allow_legacy=True,
         )
         == "root-2026a"
     )
@@ -2922,6 +2897,7 @@ def test_rotation_round_trip_story() -> None:
             ring_v2,
             domain=domain,
             label="release",
+            allow_legacy=True,
         )
         == "root-2026a"
     )
@@ -3024,6 +3000,7 @@ def test_verify_any_generation_attempt_order_is_declaration_order(
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
         == "aa-legacy"
     )
@@ -3041,6 +3018,7 @@ def test_verify_any_generation_attempt_order_is_declaration_order(
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
     assert calls == ["zz-current", "aa-legacy"]
     assert str(caught.value) == (
@@ -3061,6 +3039,7 @@ def test_verify_any_generation_attempt_order_is_declaration_order(
             keyring,
             domain=domain,
             label="record",
+            allow_legacy=True,
         )
         == "zz-current"
     )
@@ -3129,6 +3108,7 @@ def test_presented_key_ids_of_mixed_type_refuse_as_sign_errors() -> None:
         verify_any_generation(
             b"p", signature, {1: public_a},  # type: ignore[dict-item]
             ring, domain=b"", label="r",
+            allow_legacy=True,
         )
 
 
@@ -3156,7 +3136,8 @@ def test_a_bytes_subclass_signature_is_refused_for_its_type() -> None:
     ring = KeyringSpec((KeySpec("a", spki_sha256(public_key), "spki-sha256"),), 1)
     with pytest.raises(SignError) as caught:
         verify_any_generation(
-            b"p", signature, {"a": public_key}, ring, domain=b"", label="r"
+            b"p", signature, {"a": public_key}, ring, domain=b"", label="r",
+            allow_legacy=True,
         )
     assert str(caught.value) == (
         "signature for r must be exactly 64 raw bytes; "
@@ -3241,10 +3222,10 @@ def test_forced_openssl_path_refuses_what_the_cryptography_path_refuses(
         ) == ("accepted", "")
 
 
-def _openssl_on_path_verifies_an_empty_message() -> bool:
-    """Whether the ``openssl`` on PATH decides a fresh Ed25519 signature over
-    ``b""``, asked directly and independently of ``receipt.sign``: it must
-    accept the signature and refuse a zeroed one."""
+def _pkeyutl_on_path_verifies_an_empty_message() -> bool:
+    """Whether ``pkeyutl`` of the ``openssl`` on PATH decides a fresh Ed25519
+    signature over ``b""``, asked directly and independently of
+    ``receipt.sign``: it must accept the signature and refuse a zeroed one."""
 
     private_key = Ed25519PrivateKey.generate()
     public_pem = private_key.public_key().public_bytes(
@@ -3274,10 +3255,10 @@ def _openssl_on_path_verifies_an_empty_message() -> bool:
         return verifies(private_key.sign(b"")) and not verifies(bytes(64))
 
 
-def test_forced_openssl_path_decides_the_empty_message_where_openssl_can(
+def test_forced_openssl_path_decides_the_empty_message_where_pkeyutl_can(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """0.6.2 review, L7 finding 6, and review of #98.
+    """0.6.2 review, L7 finding 6, and reviews of #98.
 
     0.6.1 handed the empty message to ``pkeyutl -rawin``. OpenSSL 3.6 cannot
     take zero bytes there and fails whatever the signature, so a valid
@@ -3285,14 +3266,17 @@ def test_forced_openssl_path_decides_the_empty_message_where_openssl_can(
     signature for the tool; OpenSSL 4.1 decides it. A refusal on every
     OpenSSL refused, on 4.1, a valid signature 0.6.1 and the cryptography
     path accept. The fallback now verifies the empty message wherever the
-    OpenSSL on PATH decides one, agreeing with the cryptography path, and
-    elsewhere refuses it with the reason that is true. Which case applies is
-    asked of that OpenSSL directly, not of ``receipt.sign``.
+    ``pkeyutl`` on PATH decides one, agreeing with the cryptography path,
+    and elsewhere refuses it with the reason that is true, which names
+    ``pkeyutl``. Which case applies is asked of that ``pkeyutl`` directly,
+    not of ``receipt.sign``. Like the other forced-fallback tests in this
+    file, this one needs an ``openssl`` that reads Ed25519 keys, which
+    LibreSSL 3.3.6 does not; the scripted test below runs without one.
     """
 
     if shutil.which("openssl") is None:
         pytest.skip("openssl is not installed")
-    capable = _openssl_on_path_verifies_an_empty_message()
+    capable = _pkeyutl_on_path_verifies_an_empty_message()
     private_key_pem, public_key_pem = generate_signing_keypair()
     _, other_public_key_pem = generate_signing_keypair()
     signature = sign_payload(private_key_pem, b"", domain=b"")
@@ -3310,8 +3294,8 @@ def test_forced_openssl_path_decides_the_empty_message_where_openssl_can(
     monkeypatch.setattr(sign_module, "CRYPTOGRAPHY_AVAILABLE", False)
     reason = (
         "producer Ed25519 signature over an empty message for artifact.sig "
-        "cannot be verified without the cryptography package: this OpenSSL "
-        "does not verify a signature over the empty message"
+        "cannot be verified without the cryptography package: this OpenSSL's "
+        "pkeyutl does not verify a signature over the empty message"
     )
     for case in cases:
         outcome = _outcome(lambda case=case: _verify(b"", case[1], case[0], pin=None))
@@ -3332,14 +3316,38 @@ def test_forced_openssl_path_decides_the_empty_message_where_openssl_can(
 def test_the_empty_message_check_trusts_only_an_openssl_that_decides_the_vector(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    """The check passes only when OpenSSL accepts RFC 8032's empty-message
-    signature and refuses it with one bit flipped: an OpenSSL that fails
-    both cannot verify the empty message, and one that accepts both does
-    not check it."""
+    """The check passes only when ``pkeyutl`` accepts RFC 8032's
+    empty-message signature and refuses it with one bit flipped: a
+    ``pkeyutl`` that fails both cannot verify the empty message, and one
+    that accepts both does not check it. The check asks the command the
+    fallback verifies with, ``pkeyutl -verify -pubin -rawin`` over an empty
+    file, with RFC 8032's public key as a PEM that ``cryptography`` reads
+    as that Ed25519 key. The signature it expects refused is the vector's
+    with the lowest bit of its last byte flipped. A refused all-zero
+    signature would show less: a ``pkeyutl`` that ignores that bit refuses
+    zeros too."""
+
+    presented: list[bytes] = []
 
     def run_with(accepts: Callable[[bytes], bool]) -> bool:
         def fake(arguments: list[str], **_: object) -> bytes:
+            assert arguments[:2] == ["pkeyutl", "-verify"]
+            assert "-rawin" in arguments
+            assert "-pubin" in arguments
+            key = serialization.load_pem_public_key(
+                pathlib.Path(arguments[arguments.index("-inkey") + 1]).read_bytes()
+            )
+            assert isinstance(key, Ed25519PublicKey)
+            assert (
+                key.public_bytes(
+                    serialization.Encoding.Raw, serialization.PublicFormat.Raw
+                )
+                == sign_module._EMPTY_MESSAGE_VECTOR_PUBLIC_KEY
+            )
+            message = pathlib.Path(arguments[arguments.index("-in") + 1])
+            assert message.read_bytes() == b""
             signature = pathlib.Path(arguments[arguments.index("-sigfile") + 1]).read_bytes()
+            presented.append(signature)
             if not accepts(signature):
                 raise SignError("refused")
             return b""
@@ -3347,34 +3355,40 @@ def test_the_empty_message_check_trusts_only_an_openssl_that_decides_the_vector(
         monkeypatch.setattr(sign_module, "_producer_openssl_binary", fake)
         directory = tmp_path / str(len(list(tmp_path.iterdir())))
         directory.mkdir()
-        return sign_module._openssl_decides_the_empty_message(directory, {})
+        return sign_module._pkeyutl_decides_the_empty_message(directory, {})
 
     vector = sign_module._EMPTY_MESSAGE_VECTOR_SIGNATURE
+    flipped = vector[:63] + bytes([vector[63] ^ 1])
     assert run_with(lambda signature: signature == vector) is True
+    assert sorted(presented) == sorted([vector, flipped])
     assert run_with(lambda signature: True) is False
     assert run_with(lambda signature: False) is False
     assert run_with(lambda signature: signature != vector) is False
+    # A pkeyutl that ignores the last bit of S accepts both, so it fails.
+    assert run_with(lambda signature: signature[:63] == vector[:63]) is False
+    assert set(presented) == {vector, flipped}
 
 
 def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_and_only_where_it_decides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both branches and their place, on any OpenSSL.
+    """Both branches and their place, on any host, with no OpenSSL run.
 
-    The test above runs whichever branch the OpenSSL on PATH selects, and
-    OpenSSL 3.5 and 3.6 select the refusal, so on those hosts nothing ran
-    the branch that verifies (review of #98). Here the capability answer is
-    scripted, and ``pkeyutl`` is a stand-in that accepts only the true
-    signature. Asked yes, the fallback hands the empty message to
-    ``pkeyutl`` as it does any payload: the true signature verifies and a
-    zeroed one fails as a signature. Asked no, it refuses with the reason
-    that is true, and ``pkeyutl`` never runs. It asks only after the
-    key-type and pin checks, whose refusals stay first and stay as they
-    were.
+    ``test_forced_openssl_path_decides_the_empty_message_where_pkeyutl_can``
+    runs whichever branch the ``pkeyutl`` on PATH selects.
+    OpenSSL 3.6.4 selects the refusal, so on that host nothing ran the
+    branch that verifies, and nobody has observed which branch CI's OpenSSL
+    3.5 and 3.0 select (reviews of #98). Here the capability answer is
+    scripted, and stand-ins replace both OpenSSL commands the fallback
+    runs: ``pkey`` returns the DER inside the key's PEM armor, and
+    ``pkeyutl`` accepts only the true signature. Asked yes, the fallback
+    hands the empty message to ``pkeyutl`` as it does any payload: the true
+    signature verifies and a zeroed one fails as a signature. Asked no, it
+    refuses with the reason that is true, and ``pkeyutl`` never runs. It
+    asks only after the key-type and pin checks, whose refusals stay first
+    and stay as they were.
     """
 
-    if shutil.which("openssl") is None:
-        pytest.skip("openssl is not installed")
     private_key_pem, public_key_pem = generate_signing_keypair()
     _, other_public_key_pem = generate_signing_keypair()
     signature = sign_payload(private_key_pem, b"", domain=b"")
@@ -3387,13 +3401,22 @@ def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_an
         )
     )
     monkeypatch.setattr(sign_module, "CRYPTOGRAPHY_AVAILABLE", False)
-    real_binary = sign_module._producer_openssl_binary
     handed: list[bytes] = []
     asked: list[bool] = []
 
     def binary(arguments: list[str], **kwargs: object) -> bytes:
-        if arguments[0] != "pkeyutl":
-            return real_binary(arguments, **kwargs)  # type: ignore[arg-type]
+        if arguments[0] == "pkey":
+            assert arguments[1:4] == ["-pubin", "-inform", "PEM"]
+            assert arguments[-2:] == ["-outform", "DER"]
+            armored = pathlib.Path(arguments[arguments.index("-in") + 1]).read_bytes()
+            return base64.b64decode(
+                b"".join(
+                    line
+                    for line in armored.splitlines()
+                    if not line.startswith(b"-----")
+                )
+            )
+        assert arguments[0] == "pkeyutl", arguments
         handed.append(
             pathlib.Path(arguments[arguments.index("-in") + 1]).read_bytes()
         )
@@ -3413,7 +3436,7 @@ def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_an
 
     monkeypatch.setattr(sign_module, "_producer_openssl_binary", binary)
     monkeypatch.setattr(
-        sign_module, "_openssl_decides_the_empty_message", answering(True)
+        sign_module, "_pkeyutl_decides_the_empty_message", answering(True)
     )
     assert _outcome(lambda: _verify(b"", signature, public_key_pem, pin=None)) == (
         "accepted",
@@ -3429,13 +3452,13 @@ def test_the_fallback_hands_the_empty_message_to_openssl_after_the_key_checks_an
     handed.clear()
     asked.clear()
     monkeypatch.setattr(
-        sign_module, "_openssl_decides_the_empty_message", answering(False)
+        sign_module, "_pkeyutl_decides_the_empty_message", answering(False)
     )
     assert _outcome(lambda: _verify(b"", signature, public_key_pem, pin=None)) == (
         "refused",
         "producer Ed25519 signature over an empty message for artifact.sig "
-        "cannot be verified without the cryptography package: this OpenSSL "
-        "does not verify a signature over the empty message",
+        "cannot be verified without the cryptography package: this OpenSSL's "
+        "pkeyutl does not verify a signature over the empty message",
     )
     assert handed == []
     assert asked == [False]
@@ -3577,18 +3600,10 @@ def test_an_unreadable_producer_public_key_is_a_sign_error(
         key.chmod(0o600)
 
 
-def test_the_retired_key_claim_names_the_default_that_makes_it_conditional() -> None:
-    """0.6.2 review, L7 finding 12: "retired keys verify immutable history
-    only" was unconditional, but ``verify_any_generation`` tries retired keys
-    unless the caller says ``allow_legacy=False`` (the default is intended
-    and pinned elsewhere). The README and the module now say the condition."""
-
+def test_document_the_explicit_legacy_choice() -> None:
     readme = (pathlib.Path(__file__).resolve().parents[1] / "README.md").read_text(
         encoding="utf-8"
     )
     line = next(item for item in readme.splitlines() if item.startswith("- `receipt.sign`"))
-    assert "retired keys verify immutable history only" not in line
-    assert "`verify_any_generation` takes as its default" in line
-    module_doc = " ".join((sign_module.__doc__ or "").split())
-    assert "Legacy keys can vouch only where the caller explicitly" not in module_doc
-    assert "a caller who says nothing gets legacy verification" in module_doc
+    assert "allow_legacy=True" in line and "allow_legacy=False" in line
+    assert "explicit choice" in (sign_module.__doc__ or "")

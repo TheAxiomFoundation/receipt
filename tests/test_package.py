@@ -37,14 +37,7 @@ def test_receipt_is_imported_from_this_checkout() -> None:
 
 
 def test_version() -> None:
-    assert receipt.__version__ == "0.6.2"
-
-
-def test_docstring_names_landed_and_pending_extraction() -> None:
-    # The package must not claim capability it does not have: the docstring
-    # names exactly what has landed and what is still pending.
-    assert "Pending extraction" in receipt.__doc__
-    assert "release-chain verifier" in receipt.__doc__
+    assert receipt.__version__ == "0.7.0"
 
 
 def test_canonical_module_is_byte_identical_to_pinned_source() -> None:

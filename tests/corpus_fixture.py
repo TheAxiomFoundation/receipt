@@ -15,11 +15,12 @@ actually runs.
 from __future__ import annotations
 
 import hashlib
+import json
 import pathlib
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 
 from receipt.canonical import canonical_bytes
@@ -618,7 +619,7 @@ def build_corpus(
     for tsa in (alpha, beta):
         tsa.stamp(digest, manifests / f"{stem}.{tsa.name}.tsr")
 
-    write_spec_module(root, spec_chain, alpha, beta)
+    write_policy(root, spec_chain)
     (workspace / "producer.key").write_bytes(private_pem)
     if not commit:
         return None
@@ -728,63 +729,32 @@ def append_release(
     return _commit_fixture(root, "append corpus release", initialize=False)
 
 
-def write_spec_module(
-    root: pathlib.Path,
-    spec_chain: ChainSpec,
-    alpha: LocalTsa,
-    beta: LocalTsa,
-) -> pathlib.Path:
-    """Emit the consumer-side committed spec module the CLI loads."""
-
-    anchors = ",\n".join(
-        f"""        {name!r}: AnchorSpec(
-            filename={anchor.filename!r},
-            pem_sha256={anchor.pem_sha256!r},
-            policy_oid={anchor.policy_oid!r},
-            signer_certificate_sha256={anchor.signer_certificate_sha256!r},
-            signer_spki_sha256={anchor.signer_spki_sha256!r},
-        )"""
-        for name, anchor in sorted(spec_chain.anchors.items())
-    )
-    module = f'''"""Committed trust anchors for the receipt test corpus."""
-
-import pathlib
-import re
-
-from receipt.corpus import CorpusSpec
-from receipt.release_chain import AnchorSpec, ChainSpec
-from receipt.verify import VerificationSpec
-
-CHAIN = ChainSpec(
-    manifest_relative=pathlib.PurePosixPath({MANIFEST_RELATIVE!r}),
-    state_relative=pathlib.PurePosixPath({JOURNAL_RELATIVE!r}),
-    prefix_relative=pathlib.PurePosixPath({PREFIX_RELATIVE!r}),
-    anchor_relative=pathlib.PurePosixPath({ANCHOR_RELATIVE!r}),
-    release_root_relative=pathlib.PurePosixPath("releases"),
-    schema_version={SCHEMA_VERSION!r},
-    producer_public_key_filename="producer-ed25519.pub",
-    producer_spki_sha256={spec_chain.producer_spki_sha256!r},
-    anchors={{
-{anchors}
-    }},
-)
-
-CORPUS = CorpusSpec(
-    schema_version={JOURNAL_SCHEMA!r},
-    content_roots=(pathlib.PurePosixPath("rules"),),
-    content_suffixes=(".yaml",),
-    required_attested_paths=frozenset({{".axiom/toolchain.toml"}}),
-    accepted_gate_tiers=frozenset({{"public", "restricted", "ci-attested"}}),
-    required_gates=frozenset({{"rulespec/compile"}}),
-)
-
-SPEC = VerificationSpec(
-    name="receipt test corpus",
-    chain=CHAIN,
-    corpus=CORPUS,
-)
-'''
-    spec_path = root / "verification" / "spec.py"
-    spec_path.parent.mkdir(parents=True, exist_ok=True)
-    spec_path.write_text(module)
-    return spec_path
+def write_policy(root: pathlib.Path, chain: ChainSpec) -> pathlib.Path:
+    """Write real test pins in the same format as an auditor's policy."""
+    policy = {
+        "schema": "receipt-policy/v1",
+        "name": "receipt test corpus",
+        "chain": {
+            "manifest_relative": MANIFEST_RELATIVE,
+            "state_relative": JOURNAL_RELATIVE,
+            "prefix_relative": PREFIX_RELATIVE,
+            "anchor_relative": ANCHOR_RELATIVE,
+            "release_root_relative": "releases",
+            "schema_version": SCHEMA_VERSION,
+            "producer_public_key_filename": "producer-ed25519.pub",
+            "producer_spki_sha256": chain.producer_spki_sha256,
+            "anchors": {key: asdict(value) for key, value in chain.anchors.items()},
+        },
+        "corpus": {
+            "schema_version": JOURNAL_SCHEMA,
+            "content_roots": ["rules"],
+            "content_suffixes": [".yaml"],
+            "required_attested_paths": [".axiom/toolchain.toml"],
+            "accepted_gate_tiers": ["public", "restricted", "ci-attested"],
+            "required_gates": ["rulespec/compile"],
+        },
+    }
+    path = root / "verification" / "policy.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(policy, sort_keys=True, indent=2), encoding="utf-8")
+    return path

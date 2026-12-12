@@ -4,7 +4,117 @@ Every entry says what changed and what an auditor can conclude from it that
 they could not before. Refusals are named as refusals: a check added here is an
 input the package used to accept, or accept for the wrong reason.
 
-## 0.7.0 (unreleased)
+## 0.7.0
+
+### Narrow the verification API (breaking)
+
+- `receipt verify --policy` and `load_spec` now read only UTF-8 JSON in
+  the [receipt-policy/v1 format](README.md#migrating-from-06). The command
+  checks `--expect-policy-sha256` before parsing. The old flag names remain
+  aliases. Recreate the policy from reviewed settings and pin its new bytes.
+- Remove the standalone `receipt.attest` workflow verifier and `receipt.tsa`
+  witness verifier. The release chain still checks signed timestamps. Keep
+  the pinned historical version for workflows that require those APIs.
+- `verify_any_generation` now requires the same explicit `allow_legacy`
+  keyword as `verify_threshold`. Pass `False` for new material. Pass `True`
+  only when retired keys may vouch for immutable history.
+
+### Bound JSON decoding across Python versions (#109)
+
+- Deep JSON. `json.loads` raises `RecursionError` at a depth the interpreter
+  sets, and from 3.14 only where the thread's C stack runs out first: 3.14.7
+  and 3.15.2 decode a 200,000-deep array in a thread with a 256 MB stack,
+  where 3.13.9 raises, and the 3.15 CI runner decoded it in a test (#105).
+  Corpus journal rows and the append gate's base prefix manifest now use
+  `receipt._bounded_json`, as release-chain manifests already did. It allows
+  128 nested containers and 4,300 digits in an integer literal, whatever the
+  interpreter. Its pure-Python depth scan now runs only on text holding more
+  than 128 brackets, so a journal or ledger row of ordinary shape skips it.
+  - A journal row past either bound is refused with `journal row <n> cannot
+    be decoded within the decoder's limits: <reason>`, the reason being the
+    bound's own text, such as `JSON nesting exceeds 128 levels at char 128`
+    or `JSON integer literal has 4301 digits, more than 4300`. The refusal
+    used to end in the exception's name instead (`... within the
+    interpreter's limits: RecursionError` or `ValueError`), and a row nested
+    from 129 levels to the interpreter's limit was decoded and refused for
+    its shape (`journal row <n> is not a JSON object`, an unknown kind, or
+    keys that are not closed-world). No valid row nests deeper than two
+    levels, so no journal that verified is refused.
+  - Not changed: a row that also repeats a key can be refused as `journal
+    row has duplicate key '<key>'` instead. A row nested up to the
+    interpreter's limit gets that on every version; one nested past it gets
+    the bound's refusal in the main thread and the duplicate key in a
+    large-stack thread on 3.14 and 3.15. Both are refusals.
+  - A base prefix manifest nested past 128 levels gets the existing `base
+    <ref> immutable prefix manifest is not valid JSON`. New refusal: one
+    shallower than the interpreter's limit was read, and when its three
+    compared fields matched the candidate's the gate went on.
+  - Not changed: the label naming a rewritten ledger row in a refusal is read
+    with `json.loads`, deliberately, so a row nested past the running
+    interpreter's stack can be labelled `(?)` on one version and by its id on
+    another. The refusal itself does not change.
+
+### `AppendGateSpec` refuses a prefix schema pin that names no schema
+
+An `AppendGateSpec` that constructs now names the prefix manifest schema it
+accepts, and the append gate refuses at entry a spec whose pin names none. The
+gate compares a ledger's prefix manifest `schemaVersion` with the spec's
+`prefix_schema_version`, reading a missing `schemaVersion` as `None`, and
+`AppendGateSpec` took any pin. Under a `None` pin, a manifest with no
+`schemaVersion` passed that comparison, and under an empty pin, one with an
+empty `schemaVersion` passed it.
+
+- `AppendGateSpec` refuses a `prefix_schema_version` that is not a non-empty
+  string at construction, with `AppendError` and the message
+  `AppendGateSpec prefix_schema_version must be a string and non-empty`.
+  Tests cover `None`, the empty string, bytes and an integer, and fail without
+  the check.
+- `verify_append_gate` and `verify_append_gate_verdict` make the same refusal,
+  with the same message, before they read the candidate, for a spec that did
+  not come through that constructor, as they already do for its release
+  paths. Tests cover a `None` and an empty pin on a spec changed after
+  construction and on a duck-typed spec, each beside a prefix manifest that
+  pin would match, and fail without both the entry check and the one
+  `check_prefix` makes (below).
+
+### `check_prefix` refuses a prefix schema pin that names no schema
+
+`check_prefix` now makes the gate's entry refusal itself, before it compares
+a prefix manifest's `schemaVersion` with the spec's pin. The entry above
+guarded the gate, but a caller can reach `check_prefix` without the gate, and
+such a call with a spec that did not come through the `AppendGateSpec`
+constructor still compared an unchecked pin: under a `None` pin, it accepted
+a manifest with no `schemaVersion`.
+
+- `check_prefix` refuses a `prefix_schema_version` that is not a non-empty
+  string before it reads the manifest, with `AppendError` and the message
+  `AppendGateSpec prefix_schema_version must be a string and non-empty`.
+  Tests cover a `None`, an empty, an integer, a `str`-subclass and a `str`
+  enumeration pin, each beside a zero-row manifest that pin would match, a
+  bytes pin, and a `None` pin beside text that is not JSON, and fail without
+  the check.
+- New tests hold four behaviors of the entry above that no test held: the
+  pin must be a `str` itself, so a `str` subclass or a `str` enumeration
+  member equal to a valid pin refuses at construction and at the gate's
+  entry; the gate's entry refuses bytes and integer pins, as the constructor
+  does; the gate's entry refuses before it reads the candidate, with and
+  without a base, so the pin's refusal comes first even for a commit the
+  repository does not hold; and against a base, the gate's entry refuses the
+  pin of a gate-only proposal, which returns before `check_prefix`, so the
+  entry's check is the only one on that route.
+
+### `ChainSpec` refuses a manifest schema pin that names no schema
+
+A `ChainSpec` that constructs now names the manifest schema it accepts.
+`validate_manifest_schema` accepts a manifest whose `schemaVersion` equals the
+spec's pin. `ChainSpec` took any pin, so an empty pin passed manifests with an
+empty `schemaVersion`, and a `None` pin passed manifests with a null one.
+`CorpusSpec` already refused an empty schema.
+
+- `ChainSpec` refuses a `schema_version` that is not a non-empty string at
+  construction: `ChainSpec schema_version must be a string and non-empty`.
+  Tests cover `None`, the empty string, bytes and an integer, and fail without
+  the check.
 
 ### `receipt verify` documents its exit statuses, and an unresolvable `--base-ref` exits 2 (#36)
 
@@ -68,70 +178,6 @@ failure text for `cannot resolve commit`, or for the reader's refusal of an
 empty revision, should read status 2 and `"stage": "base-ref"` instead. A
 caller that read `commit`, `tree`, `root` or `spec` from the JSON of such a
 run no longer gets them: the abort object carries none of them.
-
-### `receipt.tsa` states what the pending-class election settles (#50)
-
-The docstrings correct claims that overstated the election, and tests pin the
-behavior; the package behaves as before. An auditor can now read in
-`receipt.tsa`'s own reference that the election, in picking one supplemental
-candidate for each pending-only class, settles which occurrence answers for the
-class, not which of its keys a token showed. The reference also says what
-bounds the gap.
-
-- The module docstring said the election picks the newest occurrence
-  "because that is the anchor a witness will answer for once the transition
-  activates". For a v2 witness, only that occurrence can answer, since a v2
-  witness must name the newest active bundle; if that bundle drops the class,
-  none can. A legacy witness, with no transition pending, may name any active
-  single-anchor bundle, but only while `legacy_witness_bundle_id` names the
-  newest active bundle and that bundle configures a single anchor. So it can
-  answer under an occurrence the election passed over. The docstring now says
-  so.
-- `TsaSpec` said a signer that a new bundle replaces stops vouching for new
-  records once that bundle activates. The package enforces that rule by
-  requiring a v2-schema witness to name the newest active bundle, and the
-  docstring now names the legacy schema's exception. A test shows that
-  exception without any pending class.
-- The module docstring counts among its refusals "a pending bundle anchor
-  reusing an active anchor ID under a different code-pinned root", and says
-  such an anchor "must carry a supplemental outcome". Where no active
-  authority holds the anchor's keys, the anchor belongs to a pending-only
-  class, and the class's newest occurrence carries that outcome. When a later
-  bundle of the same transition files the class under another name, the newer
-  name carries it and the reused-ID anchor activates on it. If a producer also
-  offers an outcome for the reused ID, the package refuses it as not
-  introduced. (An anchor whose keys make it an active authority under a new
-  name needs no outcome, as before.) The docstring now says so, and tests pin
-  both version orders.
-- The docstring of `_supplemental_candidates` states the property and walks
-  through the two shapes from #50, `[C{S3}@v2, D{S3,S4}@v3, E{S3}@v4]` and
-  `[C{S3}@v2, C{S4}@v3]`. The occurrence the election picks need not allow
-  every key the others declare, and the occurrences it passes over activate
-  all the same. `_load_trust_bundle` bounds that gap: it refuses any bundle in
-  which an anchor's allowed signers differ from the identity the consumer's
-  spec pins, so no key the consumer did not pin can activate this way.
-- The docstring also records why the election doesn't take one candidate per
-  distinct key set. Any one allowed signer, or an unavailable declaration,
-  satisfies an outcome, so with one candidate per key set the outcomes still
-  wouldn't show every key. Under that rule, the package would again count one
-  authority twice, and a producer that renames and rotates in one transition
-  would owe one extra outcome for each further key set. Where the two rules
-  differ, no witness satisfies both.
-- The same docstring gave "already active, so it has nothing new to prove" as
-  the reason `_supplemental_candidates` skips an anchor. That holds for the
-  authority, not its keys: an active class that rotates to a key no anchor
-  held before contributes no candidate either, and `_load_trust_bundle` bounds
-  that gap the same way. The docstring now says so.
-- Tests pin both shapes with real tokens and, after activation, what can
-  reach an occurrence the election passed over. A Hypothesis property checks
-  the election against an independent oracle for every shape the classifier
-  admits. Each class nothing trusts yet contributes its newest occurrence and
-  no other, with that occurrence's own bundle and anchor, in any update order
-  and across version numbers of two digits. The property asks the classifier,
-  not the election, which shapes to admit. The election may refuse only with
-  the classifier's own refusal, so an election that wrongly refuses a shape
-  the classifier admits fails the property. A separate test requires the
-  classifier to admit both shapes.
 
 ### The append gate protects a manifest directory outside the release root (#87)
 
@@ -234,81 +280,34 @@ through its own words and exception classes.
 - Design record: `docs/design/0.7-m1-protected-tree-policy.md`, with the two
   review rounds beside it.
 
-### Witness refusals: bounded cost, and named errors for caller mistakes (#89, #90)
+### Round witness times down to whole seconds (#90)
 
-The verifier accepts no input it refused before. What changes is what a
-refusal costs, which exception reports a caller's mistake, and one narrowing
-for callers that pass a non-mapping object, described below.
-
-- The verifier refuses a witness `tokenPath` whose path under the records
-  root is 4,096 bytes or longer before it resolves any path. No supported
-  platform can open such a pathname whole, so the verifier never read one.
-  Before, the refusal cost time quadratic in the component count (#89
-  measured 46 s at 100,000 components), and on Python 3.11 to 3.13 it then
-  raised `OSError` instead of refusing. It now gives the refusal a missing
-  token always had: `witness token is missing for <record>: <path>`. The
-  bound measures the path the spelling names, so the verifier still reads a
-  long spelling of a short path (`records/./././...`). The pinned-root and
-  trust-bundle loads apply the same bound and keep their own "missing"
-  wording.
-- A token path with one component longer than NAME_MAX gets that refusal too,
-  instead of `OSError` from `Path.is_file`.
-- The symlink walk over a path's components resolves each prefix once,
-  instead of resolving every parent from scratch. Between depths 100 and 400
-  the old walk's `stat`/`lstat` calls grew 14-fold; the new walk's grow
-  linearly, and a test holds them to at most 5-fold. A differential property
-  checks that the walk returns exactly what the old walk returned.
-- `verify_timestamp_token`, `verify_witness(trusted_bundles=...)`,
-  `verify_witness(transition_bundle_updates=...)`,
-  `verify_witness_step(prior_pending_updates=...)` and
-  `preferred_active_trust_bundle` refuse malformed caller arguments with
-  `TsaError` instead of `KeyError`, `TypeError`, `AttributeError` or
-  `ValueError`. Each check sits where main raised. The verifier checks every
-  `trusted_bundles` value before it loads any of them; it checks pending
-  updates only after it has loaded every active bundle, and it checks each
-  pending update's `path` in sorted order, after it has processed the updates
-  before it. New refusal texts:
-  `timestamp token bundle reference is not an object`,
-  `timestamp token bundle reference lacks <key>`,
-  `timestamp token bundle reference path is too large to compare`,
-  `timestamp token claim is not an object`,
-  `trusted TSA bundle <path> is not a bundle reference`,
-  `trusted TSA bundle is not a bundle reference: <value>` (a value that is
-  not a mapping; a mapping without `path` keeps main's
-  `TSA trust bundle path is not immutable/versioned: None`),
-  `trusted TSA bundle path is too large to compare`,
-  `pending TSA bundle update is not a bundle reference: <value>`,
-  `pending TSA bundle update path is too large to compare`,
-  `newest active TSA trust bundle is not a bundle reference: <value>` and
-  `newest active TSA trust bundle reference lacks <key>`. Where an existing
-  message names a caller value too large for `str()`, it shows
-  `<int too large to display>`. Bundle versions of any length now order
-  numerically, without `int()`. So a `trusted_bundles` key with a
-  5,000-digit version, which raised `ValueError`, now gets the verdict main
-  gives the same entries under a representable version: acceptance where
-  main accepts that shape.
-- `verify_timestamp_token` now requires its bundle reference and claim to be
-  `collections.abc.Mapping` objects, and so does `_bundle_for_claim` for each
-  `trusted_bundles` value a witness selects. Main read them with `[...]` and
-  `.get`, so it accepted a non-mapping object that answered those calls; the
-  verifier now refuses one (`timestamp token bundle reference is not an
-  object`, `timestamp token claim is not an object`, `trusted TSA bundle
-  <path> is not a bundle reference`). The signatures declare mappings, and no
-  caller in this repository passes anything else.
-- `-attime` is genTime floored to whole seconds, in the TSA verifier and the
-  release-chain verifier. `int(gen_time.timestamp())` truncated toward zero
+The release-chain verifier floors genTime to whole seconds for `-attime`.
+`int(gen_time.timestamp())` truncated toward zero
   and rounded through a float, so it was one second late before 1970
   (`19691231235959.5Z` gave 0, not -1) and at the top of the range
   (`99991231235958.999999Z` gave 253402300799, not 253402300798).
 
-## 0.6.3 (unreleased)
+## 0.6.3
 
-Eight corrections to inputs 0.6.2 and 0.6.1 accepted into a verdict that
-said more than was checked. Seven add verification refusals; the
+Corrections to code shipped in 0.6.1 and 0.6.2: inputs accepted into a verdict
+that said more than was checked, wrongful refusals, interpreter exceptions,
+and repeated copying before a refusal. Verification refusals are added; the
 OpenSSL-fallback fix also stops refusing a valid signature, and stops crashing,
 when the configured key name collides with the fallback's own files or has a
 directory component. One changes an API default, so a caller that points
-the append gate at fixture authorities has one keyword to add.
+the append gate at fixture authorities has one keyword to add. A timestamp-token
+correction fixes a wrongful refusal of genuine tokens. Other changes replace
+interpreter exceptions (`ValueError`, `OverflowError`, `RecursionError`,
+`AttributeError`, `TypeError`, ...) with the module's own refusal, or avoid
+repeated copying before a refusal. Changes for inputs that did not crash before
+include corrected fractional instant text, refusal of genTimes with nonzero
+digits past the sixth fractional digit, and refusal of JSON nested more than
+128 deep, including JSON 0.6.1 accepted.
+The properties sample typed parser and time-check inputs: bytes, strings,
+dictionary payloads, aware datetimes, tzinfos whose answers change between
+calls or that `datetime` rejects, and integer allowances. They do not
+establish totality for arbitrary public helper arguments.
 
 - Revisions are resolved with Git's commit-graph disabled. The commit-graph
   is a local cache no object hash covers; when it disagreed with the commit
@@ -336,12 +335,8 @@ the append gate at fixture authorities has one keyword to add.
 - `load_spec` refuses a PEP 263 declaration of any source encoding other than
   UTF-8, with `spec declares source encoding <codec>; a spec must be UTF-8 so
   it executes as the text a reviewer reads: <path>`, and executes the program
-  the UTF-8 text compiles to, refusing bytes that are not valid UTF-8 with
-  `spec is not valid UTF-8: <path>` and refusing a differing byte/text program
-  with `spec does not compile to the program its UTF-8 text reads as; a source
-  encoding declaration changed it: <path>`. The two
-  compilations are compared at marshal format 2, so object sharing and
-  interning cannot refuse an identical program. A pinned spec's bytes could otherwise run code its reviewer never
+  the UTF-8 text compiles to, refusing when the bytes compile to anything
+  else. A pinned spec's bytes could otherwise run code its reviewer never
   read. Byte-compilation errors keep their texts and run first. The encoding
   refusal precedes module execution (including its exceptions), missing-SPEC
   and wrong-SPEC-type refusals, so unsafe source never runs to recover a
@@ -376,268 +371,27 @@ the append gate at fixture authorities has one keyword to add.
   accept exactly a `KeyringSpec` and re-run its checks. A list mutated after
   construction, a subclass with its own `__post_init__`, a stand-in object,
   or `object.__setattr__` could otherwise put a count of zero, NaN or
-  duplicated signers into a threshold. Both verifiers read each key field once
-  into a private snapshot, then validate those copies as exact `str` values
-  against `KeySpec`'s constructor rules and uniqueness checks. Presented
-  mappings are copied once with exact string IDs and the required exact value
-  types, and verification uses only those copies. Nonbytes signatures remain
-  failed slots; public-key type refusals keep their sorted material-check order.
-  Once these snapshots have
-  been validated, callbacks that use only the ordinary behaviour of the
-  objects the caller passed in cannot change the verdict. Code that reaches
-  interpreter internals is outside this guarantee: inspecting the verifier's
-  frames or the garbage collector, patching receipt's classes, functions or
-  builtins, or writing memory directly (for example with ctypes). A mutable
-  string subclass installed through `object.__setattr__` is refused rather
-  than shared with the caller; it cannot turn one signature into two counted
-  identities or change a checked fingerprint through a mapping callback.
-  An auditor can now conclude, as 0.6.1 said, that verification uses a real
-  signature count. A keyring built from lists still constructs, now hashable. Scalar
+  duplicated signers into a threshold. An auditor can now conclude, as 0.6.1
+  said, that a keyring which reaches a verifier names a real signature
+  count. A keyring built from lists still constructs, now hashable. Scalar
   threshold checks keep their constructor precedence, as do duplicate IDs
-  and fingerprints among constructor-valid exact `KeySpec` entries. New
-  iterable and exact-entry checks can replace count or duplicate refusals
-  when a generation or entry is unusable, including a `KeySpec` subclass with
-  a duplicate ID or fingerprint. All entry types are checked before any
-  field; all exact field types are checked before their
-  constructor rules and uniqueness. The new field-type refusal is
-  `keyring <field> must be a str; found=<type>` for `key_id`, `fingerprint`
-  and `scheme`. Constructor revalidation also retains
-  `unsupported key fingerprint scheme: <repr>` and
-  `key fingerprint for '<id>' must be 64 lowercase hex characters: <repr>`.
-  At verification, outer-ring type, tuple, count, entry, field and uniqueness
-  checks precede key-policy, public-key normalization, fingerprint,
-  duplicate-material and signature threshold refusals.
-  `verify_any_generation` also runs these checks before its threshold-1,
-  payload/domain, legacy-switch, presented-ID, signature-size,
-  missing-material and no-generation-verifies refusals.
+  and fingerprints among exact `KeySpec` entries. New iterable and exact-entry
+  checks can replace count or duplicate refusals when a generation or entry
+  is unusable, including a `KeySpec` subclass with a duplicate ID or fingerprint.
+  Entry types are checked before their fields so an invalid subclass cannot
+  run methods while its outer ring is being validated. At verification, outer-ring
+  type, tuple, count, entry and uniqueness checks precede key-policy,
+  public-key normalization, fingerprint, duplicate-material and signature
+  threshold refusals. `verify_any_generation` also runs these checks before
+  its threshold-1, payload/domain, legacy-switch, presented-ID, signature-size,
+  missing-material and no-generation-verifies refusals. These checks cover
+  the outer keyring, without rerunning constituent `KeySpec` field validation.
 - The OpenSSL fallback (no `cryptography`) writes the public key to a fixed
   private file name. The name used to come from the configured key
   filename, so a configured name could replace the payload or signature
   file, or, from the release chain, write to the consumer's anchor or crash
   with a raw `OSError`. The configured name now decides nothing but
   diagnostics.
-
-Each change has a regression test that fails on the commit before it.
-Existing refusal precedence is preserved where the checks can safely run
-first. The exceptions are non-UTF-8 spec validation before execution and SPEC
-validation, suffixless content symlinks before composed gate declarations,
-newly enforced pins before downstream release checks, and malformed-keyring
-checks before the signing families named above, including exact constituent
-field checks before constructor-value and duplicate refusals, plus
-outside-manifest history checks before later chain verification. Tests pin
-those intended first refusals; already-invalid inputs in these families can
-change text.
-Invalid UTF-8 bytes now say `spec is not valid UTF-8: <path>` instead of
-blaming a source encoding declaration that need not exist; the distinct
-declaration-driven program-mismatch refusal is preserved.
-
-Corrections from a full review of the 0.6.1 code, present in 0.6.1 and 0.6.2
-alike. Several are refusals of inputs those releases accepted; a few are inputs
-they refused for a reason that was not true.
-
-Claims corrected, with no change in behavior:
-
-- Without `--expect-spec-sha256`, the spec is the producer's code running in
-  the verifier's own process, and it can change what `receipt verify` prints
-  and the exit status. The README ("Using it", "What this verdict speaks
-  for"), the option's help text, the unpinned text verdict, and the JSON
-  `scope.notEstablished` list now say the verdict is only as good as the spec
-  the producer committed. The existing "spec's code was trusted" line and
-  entry are kept; the JSON list gains one entry.
-- `receipt.canonical`'s "one byte stream per value" covers values as
-  `json.loads` returns them, with finite floats and integers that convert to
-  finite ECMAScript Numbers; decoding `1e400` alone does not meet that range.
-  `canonical.py` stays byte-identical to its pinned
-  upstream source, so subclasses, explicit surrogate pairs and nesting past
-  the recursion limit behave as they do upstream; the README says so.
-- Retired keys verify when the caller says the material is history
-  (`allow_legacy=True`), which `verify_any_generation` takes as its default;
-  the README had said they verify "immutable history only".
-- Docstrings: a new authority's supplemental outcome may be declared
-  unavailable (the ported rule, unchanged); `eol=crlf` does transform checkout
-  bytes (accepted as a stated residual); a journal of gate rows alone is a
-  closed world of zero content files (the "genesis must bind content" branch
-  never ran and is removed); a case-only rename cannot be journalled, because
-  only an exact-spelling row lifts a tombstone.
-
-New refusals, each of an input 0.6.1 accepted or crashed on:
-
-- `receipt.tsa`: a verification time that is not a `datetime`, one without
-  a UTC offset (`astimezone` read it as local time, so the verdict followed
-  the process's time zone), one whose UTC instant falls outside years 1 to
-  9999 (was `OverflowError`), or one whose `tzinfo` gives an offset
-  `datetime` rejects, a day or more or not a `timedelta` (was `ValueError`
-  or `TypeError`). For a time that is not a `datetime`, 0.6.1's
-  `verify_witness`, `verify_witness_step` and `verify_timestamp_token` used
-  the current time if Python treats it as false (`0`, `""`, `False`, `[]`),
-  used what its `astimezone` method returned if it had one (an
-  `arrow.Arrow`, or an object that claims through `__class__` to be a
-  `datetime`), and otherwise raised `AttributeError`. On a witness with no
-  token to check, 0.6.1 returned its verdict for each of these times.
-  Called directly, `validate_token_time` refuses the same times as `now`
-  (0.6.1 used what an `astimezone` method returned and otherwise raised
-  `AttributeError`), and holds the genTime to the same rules (0.6.1
-  accepted a genTime that compares with a `datetime`, such as an
-  `arrow.Arrow`, and otherwise raised `TypeError`, `OverflowError` or
-  `ValueError`, except where an earlier check already refused the record
-  for another reason). Each check reads a time's UTC offset once, so a
-  `tzinfo` whose answer changes between calls cannot
-  make it read the time as the process's local time. A bare record
-  filename with no `records=` refuses (was `IndexError`). The duplicate
-  token-path rule keys on Unicode's canonical caseless match, so eleven
-  spellings APFS stores as one entry are one path to it, as every spelling
-  the old key joined still is.
-- `receipt.release_chain`: the same verification times, passed as `now` to
-  `verify_receipt`, `verify_release_receipts` or `verify_release_chain`.
-  0.6.1 read a naive `now` as local time, so the same chain and the same
-  naive `now` verified under `TZ=UTC` and `TZ=America/Los_Angeles` and
-  failed as postdating the verifier time under `TZ=Asia/Tokyo`. An
-  out-of-range `now` raised `OverflowError`, and a rejected offset
-  `ValueError` or `TypeError`. For a `now` that is not a `datetime`, 0.6.1
-  used the current time if Python treats it as false (`0`, `""`, `False`,
-  `[]`), used what its `astimezone` method returned if it had one, and
-  otherwise raised `AttributeError`, so a falsy `now` or an `arrow.Arrow`
-  set to the current time verified the chain.
-  Each entry reads `now` as `receipt.tsa` reads its
-  verification time, before it reads a file or runs OpenSSL, and names why
-  it refuses. With no release and `require_chain=False`, 0.6.1's
-  `verify_release_chain` returned a verdict with no releases whatever `now`
-  was; it now refuses an unusable `now` there too.
-- `receipt.snapshot`: in the ASCII-folded attribute reading, the attributes
-  file is the entry whose name folds to `.gitattributes` (a case-insensitive
-  checkout applies `.GITATTRIBUTES`), and two such entries in one directory
-  refuse; repository configuration is re-audited before every Git child an
-  entered snapshot starts, not only at close; an unencodable revision, an
-  argument over the kernel's limit, a symlink-loop root and an unusable
-  materialization destination refuse as `SnapshotError`.
-- `receipt.corpus`: a journal row `json.loads` cannot decode (an integer over
-  the digit limit, nesting past the decoder's stack) and malformed
-  `CorpusSpec` set members or API arguments refuse as `CorpusError`.
-- `receipt.verify` and `receipt verify`: a close-time repository re-audit
-  failure invalidates every tree-derived pass, including when binding or
-  declaration has already raised, so a FAIL leaves no affected claim
-  established and reports the close failure; formatting a caught exception
-  can no longer raise, so a spec
-  whose exception's `__str__` exits cannot end the command with status 0.
-- `receipt.append_gate`: rows after the frozen prefix must carry a string
-  `source_record_id` and `supersedes`, a numeric (not boolean) `value`, an
-  ASCII `YYYY-MM-DD` `observed_at` naming a real day, and no repeated JSON
-  key; the frozen prefix manifest is compared as JSON values (`true` and `1.0`
-  are not `1`) and `prefixLineCount` must be a JSON integer; a gate-only
-  proposal that changes the ledger, its prefix manifest or their ancestors
-  refuses whatever the spec's surfaces classify; row text quoted in a refusal has unprintable
-  characters escaped (printable text, and every refusal the differential
-  harness binds, is unchanged).
-- `receipt.attest`: `AttestSpec` text fields and workflows must be exactly
-  `str`.
-- `receipt.sign`: `KeySpec` requires a `str` key_id and a fingerprint of 64
-  lowercase hex characters; presented key ids must be `str`; without
-  `cryptography`, the OpenSSL fallback refuses a key that is not an Ed25519
-  PEM public key (a DER SPKI, a private key, a P-224 key), as the primary path
-  does; `read_producer_public_key` reads only inside the anchor directory,
-  without following links; a bytes-subclass signature's refusal names its
-  type rather than its length.
-- `receipt._names`: a portable component is at most 255 bytes, and pinned
-  suffixes must be exactly `str`.
-
-Inputs that now verify, each refused in 0.6.1 for a reason that was not true:
-
-- A repository root spelled in another case on a case-insensitive volume, or
-  whose name holds a Unicode line separator.
-- An ancestry through a commit whose root tree uses a legacy mode Git accepts:
-  walked root trees are rehashed and type-bound without the content grammar,
-  and no longer held in memory for the snapshot's lifetime.
-- A spec that defines a dataclass or pickles its own objects: the spec is
-  compiled without the loader's `__future__` flags and executed as a module
-  registered in `sys.modules`. On Python 3.11 to 3.13 a spec's module-level
-  annotations are therefore evaluated, as they are when the file runs.
-
-Without `cryptography`, the OpenSSL fallback verifies a signature over the
-empty message only where the installed OpenSSL decides one. After the key
-and pin checks, it runs `pkeyutl` on RFC 8032's empty-message test vector,
-and goes on to the caller's signature only if OpenSSL accepts the vector's
-signature and refuses it with one bit flipped. OpenSSL 4.1 passes, so a
-valid signature over the empty message verifies there, as in 0.6.1 and
-0.6.2. OpenSSL 3.6 fails `pkeyutl` on every empty message, so 0.6.1 and
-0.6.2 refused every such signature, valid or not, as a failed signature;
-the fallback now refuses it and names why: this OpenSSL does not verify a
-signature over the empty message. With `cryptography`, a valid signature
-over the empty message verifies.
-
-`verify_commit` logs the certificate's `subjectAlternativeName` that gh
-enforced, even if the caller's `buildConfigURI` is also allowlisted, and
-reads output it cannot parse as naming
-no identity; acceptance is gh's exit status, as before.
-
-Two refusals, each an input 0.6.2 and 0.6.1 accepted into a verdict about
-something other than what it named. Both are the high findings of the full
-review of 0.6.2, and both were already present in 0.6.1.
-
-- `receipt verify` without `--root` finds the repository from the spec's path
-  as the auditor named it, not from its resolution, and refuses when a symlink
-  lies between the spec and the nearest directory above it holding `.git`,
-  that directory included: `the spec's path crosses a symlink at or below its
-  repository top level, so the repository to verify is ambiguous; supply
-  --root: <path>`. 0.6.2 and 0.6.1 resolved the path first, so a directory
-  committed as a symlink beside the spec could move the walk into another
-  repository, and the command then verified that repository's commit and
-  tree, exiting 0, while the clone's own rule files went unchecked. Pinning
-  the spec and the anchor set did not catch it, because the other repository
-  can carry the same spec and anchors. It also refuses when the spec path,
-  resolved, is not the file the walk names below that top level, which a `..`
-  after a link in the supplied path can cause: `the spec's path resolves to a
-  file other than the one it names below its repository top level; supply
-  --root: <path>`. An auditor can now conclude that a PASS without `--root` is
-  about the repository the named spec lies in, with that spec loaded. `--root`
-  is unchanged, and so is every run whose spec path crosses no symlink at or
-  below the top level; links above the top level are not examined, but a
-  checkout named through a link to its top level itself now refuses and needs
-  `--root`. `tests/test_cli.py` checks the walk exhaustively over 512 layouts
-  (three directories between a base and the spec, each real or a link and
-  each holding `.git` or not; the base holding `.git` or not and named
-  directly or through a link; the link targets inside a repository or not):
-  the refusal is exact, a returned top level contains the spec at the path
-  named, and where nothing refuses the result resolves to the earlier walk's.
-  The earlier walk, the same in 0.6.2 and 0.6.1, named a repository other than
-  the named spec's in 140 of them.
-- `receipt.attest` sweeps the whole history of the repository it is given.
-  `enforcement_epoch`, `records_commits` and `commit_in_scope` refuse a
-  shallow repository with `shallow repositories are unsupported` and one with
-  a graft file with `repository grafts are unsupported`; every git command
-  runs with `--no-replace-objects` and `core.commitGraph=false` and with every
-  inherited `GIT_*` variable dropped; and revisions are passed after
-  `--end-of-options`. In 0.6.2 and 0.6.1 a shallow clone, the GitHub Actions
-  checkout default, made its boundary the enforcement epoch, so an unattested
-  protected-tree commit at a depth-1 clone's tip was exempt and the sweep
-  accepted it. A replace ref, an inherited `GIT_DIR`, `GIT_GRAFT_FILE` or
-  `GIT_REPLACE_REF_BASE`, an altered commit-graph file (a cache git reads
-  parents and trees from without checking them against the commits), or a
-  range git read as an option could likewise keep commits out of the sweep.
-  An auditor can now conclude that an accepted sweep saw every protected-tree
-  commit after the epoch in the named repository's own history. The 0.5.2
-  note that `receipt.attest` "runs its own git commands under the ambient
-  environment and is neither guarded nor claimed to be" no longer holds; it
-  drops the variables rather than refusing them, because it reads the
-  repository only through git, so a drop leaves one subject. Configuration
-  files are still read where git finds them. The pinned upstream verifier
-  accepts the shallow clone; `tests/test_attest_equivalence.py` records that
-  divergence against the oracle, and `tests/test_attest.py` pins the rest and
-  checks the sweep exhaustively over 64 combinations (two histories, every
-  subset of four inherited variables that can move a git read, and a replace
-  ref present or absent): the epoch and the commits in scope are the
-  reference's in every one.
-
-Corrections to code shipped in 0.6.1 and 0.6.2. One fixes a wrongful refusal
-of genuine tokens. Others replace interpreter exceptions (`ValueError`,
-`OverflowError`, `RecursionError`, `AttributeError`, `TypeError`, ...) with the
-module's own refusal, or avoid repeated copying before a refusal. Changes for
-inputs that did not crash before include corrected fractional instant text,
-refusal of genTimes with nonzero digits past the sixth fractional digit, and
-refusal of JSON nested more than 128 deep, including JSON 0.6.1 accepted.
-The properties sample typed parser and time-check inputs: bytes, strings,
-dictionary payloads, aware datetimes, tzinfos whose answers change between
-calls or that `datetime` rejects, and integer allowances. They do not
-establish totality for arbitrary public helper arguments.
 
 - A timestamp token whose genTime carries fractional seconds exactly
   representable in microseconds verifies. The formatter trimmed trailing
@@ -725,14 +479,10 @@ establish totality for arbitrary public helper arguments.
   row no UTF-8 can encode (which only a direct caller of `check_prefix` can
   pass), `line <n> is not valid UTF-8`. The decoding bounds get the existing
   `line <n> is not valid JSON: ...`. A rewritten row that is not an object is
-  named `(?)`. Under the default integer-digit limit, the crash corrections
-  preserve prior accepted verdicts and text except that a row or manifest
-  nested more than 128 deep is now refused as not valid JSON. The combined
-  changes also intentionally refuse old accepts under stricter appended-row
-  checks, including `value: true` (`value is not a JSON number`),
-  `observed_at: "2026-99-99"` (`observed_at is not an ASCII YYYY-MM-DD calendar
-  date`), and `source_record_id: 7` (`source_record_id is not a string`).
-  A process that raised the limit could have had the old gate accept a
+  named `(?)`. Under the default integer-digit limit, every input the old
+  gate accepted gets the verdict and text it got before, with one exception:
+  a row or manifest nested more than 128 deep is now refused as not valid
+  JSON. A process that raised the limit could have had the old gate accept a
   row holding an integer of more than 4,300 digits outside the content
   address; it is now refused as not valid JSON. A direct caller of
   `check_prefix` now gets the strict-count refusal for a `prefixLineCount` of
@@ -776,6 +526,225 @@ establish totality for arbitrary public helper arguments.
   which decide those cases and every other case exactly as before; the
   refusal texts are unchanged. This is the release-chain counterpart of the
   creation-claim fix above.
+
+Each change has a regression test that fails on the commit before it.
+Existing refusal precedence is preserved where the checks can safely run
+first. The exceptions are non-UTF-8 spec validation before execution and SPEC
+validation, suffixless content symlinks before composed gate declarations,
+newly enforced pins before downstream release checks, and malformed-keyring
+checks before the signing families named above, plus outside-manifest history
+checks before later chain verification. Tests pin those intended
+first refusals; already-invalid inputs in these families can change text.
+
+Corrections from a full review of the 0.6.1 code, present in 0.6.1 and 0.6.2
+alike. Several are refusals of inputs those releases accepted; a few are inputs
+they refused for a reason that was not true.
+
+Claims corrected, with no change in behavior:
+
+- Without `--expect-spec-sha256`, the spec is the producer's code running in
+  the verifier's own process, and it can change what `receipt verify` prints
+  and the exit status. The README ("Using it", "What this verdict speaks
+  for"), the option's help text, the unpinned text verdict, and the JSON
+  `scope.notEstablished` list now say the verdict is only as good as the spec
+  the producer committed. The existing "spec's code was trusted" line and
+  entry are kept; the JSON list gains one entry.
+- `receipt.canonical`'s "one byte stream per value" covers values as
+  `json.loads` returns them, with finite floats and integers that convert to
+  finite ECMAScript Numbers; decoding `1e400` alone does not meet that range.
+  `canonical.py` stays byte-identical to its pinned
+  upstream source, so subclasses, explicit surrogate pairs and nesting past
+  the recursion limit behave as they do upstream; the README says so.
+- Retired keys verify when the caller says the material is history
+  (`allow_legacy=True`), which `verify_any_generation` takes as its default;
+  the README had said they verify "immutable history only".
+- Docstrings: a new authority's supplemental outcome may be declared
+  unavailable (the ported rule, unchanged); `eol=crlf` does transform checkout
+  bytes (accepted as a stated residual); a journal of gate rows alone is a
+  closed world of zero content files (the "genesis must bind content" branch
+  never ran and is removed); a case-only rename cannot be journalled, because
+  only an exact-spelling row lifts a tombstone.
+
+New refusals, each of an input 0.6.1 accepted or crashed on:
+
+- `receipt.tsa`: a verification time that is not a `datetime`, one without
+  a UTC offset (`astimezone` read it as local time, so the verdict followed
+  the process's time zone), one whose UTC instant falls outside years 1 to
+  9999 (was `OverflowError`), or one whose `tzinfo` gives an offset
+  `datetime` rejects, a day or more or not a `timedelta` (was `ValueError`
+  or `TypeError`). For a time that is not a `datetime`, 0.6.1's
+  `verify_witness`, `verify_witness_step` and `verify_timestamp_token`
+  substituted the current time if Python treats it as false (`0`, `""`,
+  `False`, `[]`), and otherwise called its `astimezone` method and used
+  what that returned. So an `arrow.Arrow`, or an object that claims through
+  `__class__` to be a `datetime`, stood in for a verification time, and a
+  value with no such method raised `AttributeError`. On a witness with no
+  token to check, 0.6.1 returned its verdict for each of these times.
+  Called directly, `validate_token_time` refuses each of these times as
+  `now` and as the genTime. 0.6.1 called `now.astimezone` and used what it
+  returned. It compared the genTime with `>` and `<` as given, and called
+  the genTime's `astimezone` only to word a refusal. So a genTime that
+  compares with a `datetime`, such as an `arrow.Arrow`, passed when it
+  fell within both bounds, and 0.6.1 raised an interpreter exception
+  (`TypeError`, `OverflowError`, `ValueError` or `AttributeError` among
+  them) for a genTime it could not compare, or could not format when it
+  came to refuse it. A refusal shows no more of a time than the wall time
+  and UTC offset the check read: it never calls the value's own `repr`,
+  which can raise or ask the `tzinfo` again. Each check reads a time's UTC
+  offset at most once, so a `tzinfo` whose answer changes between calls cannot
+  make it read the time as the process's local time. A bare record
+  filename with no `records=` refuses (was `IndexError`). The duplicate
+  token-path rule keys on Unicode's canonical caseless match, so eleven
+  pairs of spellings APFS stores as one entry are one path to it. It no
+  longer joins some spellings 0.6.2's key joined that APFS stores as two
+  entries, such as U+1FB3 U+0323 and U+03B1 U+03B9 U+0323, so the rule no
+  longer refuses a witness that names both.
+- `receipt.release_chain`: the same verification times, passed as `now` to
+  `verify_receipt`, `verify_release_receipts` or `verify_release_chain`.
+  0.6.1 read a naive `now` as local time, so the same chain and the same
+  naive `now` verified under `TZ=UTC` and `TZ=America/Los_Angeles` and
+  failed as postdating the verifier time under `TZ=Asia/Tokyo`. An
+  out-of-range `now` raised `OverflowError`, and a rejected offset
+  `ValueError` or `TypeError`. For a `now` that is not a `datetime`, 0.6.1
+  substituted the current time if Python treats it as false (`0`, `""`,
+  `False`, `[]`), and otherwise called its `astimezone` method and used
+  what that returned. So a falsy `now`, or an `arrow.Arrow` set to the
+  current time, verified the chain, and a value with no such method raised
+  `AttributeError`.
+  Each entry reads `now` as `receipt.tsa` reads its
+  verification time, before it reads a file or runs OpenSSL, and names why
+  it refuses. With no release and `require_chain=False`, 0.6.1's
+  `verify_release_chain` returned a verdict with no releases whatever `now`
+  was; it now refuses an unusable `now` there too.
+- `receipt.snapshot`: in the ASCII-folded attribute reading, the attributes
+  file is the entry whose name folds to `.gitattributes` (a case-insensitive
+  checkout applies `.GITATTRIBUTES`), and two such entries in one directory
+  refuse; repository configuration is re-audited before every Git child an
+  entered snapshot starts, not only at close; an unencodable revision, an
+  argument over the kernel's limit, a symlink-loop root and an unusable
+  materialization destination refuse as `SnapshotError`.
+- `receipt.corpus`: a journal row `json.loads` cannot decode (an integer over
+  the digit limit, nesting past the decoder's stack) and malformed
+  `CorpusSpec` set members or API arguments refuse as `CorpusError`.
+- `receipt.verify` and `receipt verify`: a close-time repository re-audit
+  failure invalidates every tree-derived pass, including when binding or
+  declaration has already raised, so a FAIL leaves no affected claim
+  established and reports the close failure; formatting a caught exception
+  can no longer raise, so a spec
+  whose exception's `__str__` exits cannot end the command with status 0.
+- `receipt.append_gate`: rows after the frozen prefix must carry a string
+  `source_record_id` and `supersedes`, a numeric (not boolean) `value`, an
+  ASCII `YYYY-MM-DD` `observed_at` naming a real day, and no repeated JSON
+  key; the frozen prefix manifest is compared as JSON values (`true` and `1.0`
+  are not `1`) and `prefixLineCount` must be a JSON integer; a gate-only
+  proposal that changes the ledger or its prefix manifest refuses whatever
+  the spec's surfaces classify; row text quoted in a refusal has unprintable
+  characters escaped (printable text, and every refusal the differential
+  harness binds, is unchanged).
+- `receipt.attest`: `AttestSpec` text fields and workflows must be exactly
+  `str`.
+- `receipt.sign`: `KeySpec` requires a `str` key_id and a fingerprint of 64
+  lowercase hex characters; presented key ids must be `str`; without
+  `cryptography`, the OpenSSL fallback refuses a key that is not an Ed25519
+  PEM public key (a DER SPKI, a private key, a P-224 key), as the primary path
+  does; `read_producer_public_key` reads only inside the anchor directory
+  and follows no link below it (the anchor directory itself may be a link,
+  as in 0.6.1); a bytes-subclass signature's refusal names its type rather
+  than its length.
+- `receipt._names`: a portable component is at most 255 bytes, and pinned
+  suffixes must be exactly `str`.
+
+Inputs that now verify, each refused in 0.6.1 for a reason that was not true:
+
+- A repository root spelled in another case on a case-insensitive volume, or
+  whose name holds a Unicode line separator.
+- An ancestry through a commit whose root tree uses a legacy mode Git accepts:
+  walked root trees are rehashed and type-bound without the content grammar,
+  and no longer held in memory for the snapshot's lifetime.
+- A spec that defines a dataclass or pickles its own objects: the spec is
+  compiled without the loader's `__future__` flags and executed as a module
+  registered in `sys.modules`. On Python 3.11 to 3.13 a spec's module-level
+  annotations are therefore evaluated, as they are when the file runs.
+
+Without `cryptography`, the OpenSSL fallback verifies every signature with
+`openssl pkeyutl`, and verifies one over the empty message only where that
+`pkeyutl` decides one. After the key and pin checks, it runs `pkeyutl` on
+RFC 8032's empty-message test vector, and goes on to the caller's signature
+only if `pkeyutl` accepts the vector's signature and refuses it with one
+bit flipped. OpenSSL 4.1's `pkeyutl` passes, so a valid signature over the
+empty message verifies there, as in 0.6.1 and 0.6.2. OpenSSL 3.6's
+`pkeyutl` fails on every empty message, so 0.6.1 and 0.6.2 refused every
+such signature, valid or not, as a failed signature; the fallback now
+refuses it and names why: this OpenSSL's `pkeyutl` does not verify a
+signature over the empty message. OpenSSL 3.6.4's `dgst -verify` does
+decide the vector, and the fallback does not use it. With `cryptography`,
+a valid signature over the empty message verifies.
+
+`verify_commit` logs the certificate's `subjectAlternativeName` that gh
+enforced, even if the caller's `buildConfigURI` is also allowlisted, and
+reads output it cannot parse as naming
+no identity; acceptance is gh's exit status, as before.
+
+
+Two refusals, each an input 0.6.2 and 0.6.1 accepted into a verdict about
+something other than what it named. Both are the high findings of the full
+review of 0.6.2, and both were already present in 0.6.1.
+
+- `receipt verify` without `--root` finds the repository from the spec's path
+  as the auditor named it, not from its resolution, and refuses when a symlink
+  lies between the spec and the nearest directory above it holding `.git`,
+  that directory included: `the spec's path crosses a symlink at or below its
+  repository top level, so the repository to verify is ambiguous; supply
+  --root: <path>`. 0.6.2 and 0.6.1 resolved the path first, so a directory
+  committed as a symlink beside the spec could move the walk into another
+  repository, and the command then verified that repository's commit and
+  tree, exiting 0, while the clone's own rule files went unchecked. Pinning
+  the spec and the anchor set did not catch it, because the other repository
+  can carry the same spec and anchors. It also refuses when the spec path,
+  resolved, is not the file the walk names below that top level, which a `..`
+  after a link in the supplied path can cause: `the spec's path resolves to a
+  file other than the one it names below its repository top level; supply
+  --root: <path>`. An auditor can now conclude that a PASS without `--root` is
+  about the repository the named spec lies in, with that spec loaded. `--root`
+  is unchanged, and so is every run whose spec path crosses no symlink at or
+  below the top level; links above the top level are not examined, but a
+  checkout named through a link to its top level itself now refuses and needs
+  `--root`. `tests/test_cli.py` checks the walk exhaustively over 512 layouts
+  (three directories between a base and the spec, each real or a link and
+  each holding `.git` or not; the base holding `.git` or not and named
+  directly or through a link; the link targets inside a repository or not):
+  the refusal is exact, a returned top level contains the spec at the path
+  named, and where nothing refuses the result resolves to the earlier walk's.
+  The earlier walk, the same in 0.6.2 and 0.6.1, named a repository other than
+  the named spec's in 140 of them.
+- `receipt.attest` reads the whole history of the repository it is given.
+  `enforcement_epoch`, `records_commits` and `commit_in_scope` refuse a
+  shallow repository with `shallow repositories are unsupported` and one with
+  a graft file with `repository grafts are unsupported`; every git command
+  runs with `--no-replace-objects` and `core.commitGraph=false` and with every
+  inherited `GIT_*` variable dropped; and revisions are passed after
+  `--end-of-options`. In 0.6.2 and 0.6.1 a shallow clone, the GitHub Actions
+  checkout default, made its boundary the enforcement epoch, so an unattested
+  protected-tree commit at a depth-1 clone's tip was exempt and the sweep
+  accepted it. A replace ref, an inherited `GIT_DIR`, `GIT_GRAFT_FILE` or
+  `GIT_REPLACE_REF_BASE`, an altered commit-graph file (a cache git reads
+  parents and trees from without checking them against the commits), or a
+  range git read as an option could likewise keep commits out of the sweep.
+  An auditor can now conclude that an accepted sweep saw every protected-tree
+  commit in the range its caller passed, in the named repository's own
+  history. `records_commits` walks only that range, so the sweep covers every
+  commit after the epoch only when the range does. The 0.5.2
+  note that `receipt.attest` "runs its own git commands under the ambient
+  environment and is neither guarded nor claimed to be" no longer holds; it
+  drops the variables rather than refusing them, because it reads the
+  repository only through git, so a drop leaves one subject. Configuration
+  files are still read where git finds them. The pinned upstream verifier
+  accepts the shallow clone; `tests/test_attest_equivalence.py` records that
+  divergence against the oracle, and `tests/test_attest.py` pins the rest and
+  checks the sweep exhaustively over 64 combinations (two histories, every
+  subset of four inherited variables that can move a git read, and a replace
+  ref present or absent): the epoch and the commits in scope are the
+  reference's in every one.
 
 ## 0.6.2
 

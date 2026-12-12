@@ -5621,15 +5621,27 @@ def test_alias_capability_is_bounded_at_both_ends() -> None:
     "row, reason",
     [
         pytest.param(
-            b'{"entryIndex":' + b"1" * 4301 + b"}\n", "ValueError", id="wide-integer"
+            b'{"entryIndex":' + b"1" * 4301 + b"}\n",
+            "JSON integer literal has 4301 digits, more than 4300",
+            id="wide-integer",
         ),
         pytest.param(
-            b"[" * 200_000 + b"]" * 200_000 + b"\n", "RecursionError", id="deep-array"
+            b"[" * 200_000 + b"]" * 200_000 + b"\n",
+            "JSON nesting exceeds 128 levels at char 128",
+            id="deep-array",
         ),
         pytest.param(
             b'{"a":' * 100_000 + b"1" + b"}" * 100_000 + b"\n",
-            "RecursionError",
+            "JSON nesting exceeds 128 levels at char 640",
             id="deep-object",
+        ),
+        # Shallow enough for json.loads on every interpreter, so only the
+        # decoder's own bound refuses it: json.loads alone read it and the
+        # row was refused later as "not a JSON object".
+        pytest.param(
+            b"[" * 129 + b"]" * 129 + b"\n",
+            "JSON nesting exceeds 128 levels at char 128",
+            id="one-past-the-bound",
         ),
     ],
 )
@@ -5640,7 +5652,13 @@ def test_journal_rows_json_cannot_decode_refuse_as_corpus_errors(
     limit with ``ValueError`` and nesting past its stack with
     ``RecursionError``. Neither is a ``JSONDecodeError``, so both escaped
     ``parse_journal`` and ``verify_corpus_binding`` as interpreter exceptions
-    where the module's contract is a ``CorpusError``."""
+    where the module's contract is a ``CorpusError``.
+
+    The rows are decoded by ``receipt._bounded_json``, whose fixed bounds
+    decide these refusals. Where nesting ends was the interpreter's to say:
+    the deep array raised ``RecursionError`` on 3.11-3.13 and decoded on the
+    3.15 CI runner, so ``json.loads`` alone gave one row two refusals (#109).
+    """
 
     from receipt.corpus import parse_journal
 
@@ -5648,9 +5666,19 @@ def test_journal_rows_json_cannot_decode_refuse_as_corpus_errors(
     with pytest.raises(CorpusError) as caught:
         parse_journal(row, spec=corpus_spec())
     assert str(caught.value) == (
-        "journal row 1 cannot be decoded within the interpreter's limits: "
-        f"{reason}"
+        f"journal row 1 cannot be decoded within the decoder's limits: {reason}"
     )
+
+
+def test_a_journal_row_at_the_depth_bound_is_decoded_and_refused_by_shape() -> None:
+    """128 levels is inside the bound: the row decodes and gets the refusal
+    its shape earns, as it did before the bound applied to journal rows."""
+
+    from receipt.corpus import parse_journal
+
+    with pytest.raises(CorpusError) as caught:
+        parse_journal(b"[" * 128 + b"]" * 128 + b"\n", spec=corpus_spec())
+    assert str(caught.value) == "journal row 1 is not a JSON object"
 
 
 # --- 0.6.2 review, L4 finding 6: caller and spec arguments refuse, not crash

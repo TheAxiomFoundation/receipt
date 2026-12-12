@@ -76,6 +76,13 @@ class JsonBoundError(ValueError):
 def _first_excess(text: str) -> int | None:
     """Offset of the bracket that opens container ``MAX_DEPTH + 1``, if any."""
 
+    # Each container opens with a bracket, so text holding at most MAX_DEPTH
+    # of them, inside strings or out, cannot nest past it. Most JSON holds
+    # far fewer, and two str.count calls cost a fraction of the token scan,
+    # which took several times as long as json.loads on a corpus gate row
+    # (#109).
+    if text.count("[") + text.count("{") <= MAX_DEPTH:
+        return None
     depth = 0
     for match in _STRUCTURE.finditer(text):
         token = match.group()
