@@ -2,9 +2,9 @@
 
 Receipt checks whether a signed, witnessed journal accounts for the files in a Git tree. Given an earlier commit, it can also check whether the publisher preserved the earlier release objects.
 
-## Development version 0.7
+## Upgrading to 0.7
 
-This branch changes the CLI policy format and removes two standalone APIs. Published 0.6.x packages keep their existing interfaces. Use a checkout of this branch to try the examples below.
+Receipt 0.7 reads a JSON policy and removes two standalone APIs. Follow the [migration steps](#migrating-from-06) before upgrading from 0.6.x. You can keep your existing signed records.
 
 ## What Receipt verifies
 
@@ -22,10 +22,10 @@ or prove that a declared workflow ran.
 
 ## Using it
 
-From a checkout of Receipt, set `POLICY_SHA256` to the digest of a policy you reviewed independently. Point `--root` at the corpus clone.
+After installing Receipt 0.7, set `POLICY_SHA256` to the digest of a policy you reviewed independently. Point `--root` at the corpus clone.
 
 ```bash
-uv run receipt verify --root /path/to/corpus --commit HEAD \
+receipt verify --root /path/to/corpus --commit HEAD \
   --policy /path/to/policy.json --expect-policy-sha256 "$POLICY_SHA256"
 ```
 

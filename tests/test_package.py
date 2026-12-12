@@ -37,7 +37,7 @@ def test_receipt_is_imported_from_this_checkout() -> None:
 
 
 def test_version() -> None:
-    assert receipt.__version__ == "0.7.0.dev0"
+    assert receipt.__version__ == "0.7.0"
 
 
 def test_canonical_module_is_byte_identical_to_pinned_source() -> None:

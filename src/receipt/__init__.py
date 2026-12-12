@@ -5,4 +5,4 @@ The append gate compares commits. The corpus verifier binds a witnessed
 journal to the selected tree and reports declared checks separately.
 """
 
-__version__ = "0.7.0.dev0"
+__version__ = "0.7.0"
