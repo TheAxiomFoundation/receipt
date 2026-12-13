@@ -138,7 +138,8 @@ old commit resolves it, and the history pass refuses it as a non-ancestor with
 status 1.
 
 - `receipt verify --help` now ends with an exit-status list, followed by a
-  note that the command executes the spec, and the README has an "Exit status"
+  note that the policy is JSON the command reads and never executes, and the
+  README has an "Exit status"
   section with the same list: 0 PASS, 1 FAIL (verification ran and refused, or
   could not finish), 2 USAGE (the command refused before any pass ran, so it
   verified nothing). Both name the paths that take each status. Tests read both
@@ -161,14 +162,11 @@ status 1.
   `--commit` the clone does not hold, a `--root` that is not a repository's top
   level, and a redirecting `GIT_*` variable. We left them there, since moving
   them would change the contract again.
-- `--help` now says the command executes the spec. The `--spec` help calls it a
-  Python module this command executes in its own process, and the epilog
-  repeats the trust direction the README and the API reference already state.
-  The README gains a "What `--spec` is" section.
-- `--expect-spec-sha256` has existed since `076f27c`. `--help` now documents
-  its pre-execution refusal, and a test shows it runs before the spec's code:
-  a spec with a side effect leaves none behind
-  under a mismatched pin.
+- `--help` says the policy is UTF-8 JSON that the command reads and never
+  executes, and that `--expect-policy-sha256` (alias `--expect-spec-sha256`)
+  checks the policy's exact bytes before parsing. The README's "Migrating
+  from 0.6" section says the same. These replace the 0.6.3 help text, which
+  described the spec as a Python module the command executes.
 
 **Compatibility:** one exit status moves. A `--base-ref` that does not
 resolve now exits 2 instead of 1, and with `--json` prints the abort object
