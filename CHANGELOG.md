@@ -4,6 +4,29 @@ Every entry says what changed and what an auditor can conclude from it that
 they could not before. Refusals are named as refusals: a check added here is an
 input the package used to accept, or accept for the wrong reason.
 
+## 0.7.1 (unreleased)
+
+### Refuse a spent time budget however fast the child finished (#116)
+
+- A Git child or batch response that has already finished when Receipt first
+  checks its time budget is now refused if that budget is spent.
+  `Popen.wait` reports a child that has already exited before it compares the
+  clock, so under load a child that ran past its deadline, or any child under
+  a zero budget, could be accepted. A batch read that completed after its
+  deadline could pass the same way.
+- A Git call's budget now runs from just before its child starts; a batch
+  response's still runs from its request. Either is accepted only when its
+  completion is observed strictly before the deadline. Otherwise the call
+  refuses with the existing text: `git command exceeded its N second budget`
+  or `Git batch child exceeded the budget of N seconds`.
+- An auditor can now conclude that the Git child behind every accepted call,
+  including `verify_object_store`'s fsck, exited inside `MAX_GIT_SECONDS` or
+  `MAX_FSCK_SECONDS` by the verifier's own clock.
+- Not changed: the separate bounds on collecting an exited child's
+  remaining output and on closing or reaping a child.
+- 0.6.x does not get this fix here. Releases through 0.6.3 still have the
+  gap, and so does the `release/0.6.x` branch until it is fixed separately.
+
 ## 0.7.0
 
 ### Narrow the verification API (breaking)
