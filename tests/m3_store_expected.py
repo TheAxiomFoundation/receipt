@@ -10,6 +10,10 @@ observations for those cases: an index into TRACES once recorded, None while
 unrecorded. The invariant every host asserts is that the legacy and live legs
 agree; the recorded trace pins what that agreed behaviour is on each host
 (M3 record, risk 9).
+
+Which copy of an object held both packed and loose Git reads depends on its
+version, so expected_index() selects the two duplicate-tamper families by the
+installed Git's version as well as by platform.
 """
 
 TRACES = [
@@ -384,3 +388,23 @@ HOST_CASE_TRACE = {
         'D7-packed-tamper-3-payload-10': 33,
     },
 }
+
+#: Git 2.53.0 is the first release whose cat-file streams the loose copy of a
+#: small blob held both packed and loose; older releases read the packed copy.
+GIT_READS_LOOSE_COPY = (2, 53, 0)
+
+
+def expected_index(case, platform, git_version):
+    """The one TRACES index for a case, fixed before the case runs.
+
+    A Git that reads the packed copy meets the tampered bytes in
+    duplicate-tamper exactly as if the object were packed alone, and in
+    duplicate-tamper-loose never meets them.
+    """
+    if git_version < GIT_READS_LOOSE_COPY:
+        if case.startswith("D7-duplicate-tamper-loose-"):
+            case = case.replace("tamper-loose", "unchanged")
+        elif case.startswith("D7-duplicate-tamper-"):
+            case = case.replace("duplicate", "packed")
+    overlay = HOST_CASE_TRACE.get(platform, {})
+    return overlay[case] if case in overlay else CASE_TRACE[case]
