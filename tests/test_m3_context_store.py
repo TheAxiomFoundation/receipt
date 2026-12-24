@@ -10,14 +10,19 @@ SIGBUS or timing race). Replacement unlinks old pack files and installs a new
 pack. Duplicate layout mutations affect the pack, retaining the loose target;
 additional duplicate controls mutate the loose side and both stores explicitly.
 """
+import json
 from pathlib import Path
+import re
 import shutil
+import subprocess
+import sys
 import zlib
 
 import pytest
 
 from m1_fixture import RawRepo
 from m3_fixture import Trace, authenticated_m3_oracle, compare, repo, work
+from m3_store_expected import CASE_TRACE, TRACES, expected_index
 
 PAYLOAD = b"payload\n"
 FORGED = b"PAYLOAD\n"
@@ -152,15 +157,63 @@ CASES = {
 }
 
 
-@pytest.mark.parametrize("case", CASES)
-def test_independent_store_availability(repo, monkeypatch, case):
-    import json
-    import sys
+def _parse_git_version(output):
+    match = re.match(rb"git version (\d+)\.(\d+)\.(\d+)", output)
+    assert match, f"unrecognized git version output: {output!r}"
+    return tuple(map(int, match.groups()))
 
-    from m3_store_expected import CASE_TRACE, HOST_CASE_TRACE, TRACES
+
+@pytest.fixture(scope="session")
+def git_version():
+    # The git on PATH, which is also the one receipt starts.
+    return _parse_git_version(subprocess.check_output(["git", "version"]))
+
+
+@pytest.mark.parametrize("output, version", [
+    (b"git version 2.50.1 (Apple Git-155)\n", (2, 50, 1)),
+    (b"git version 2.53.0\n", (2, 53, 0)),
+])
+def test_git_version_is_parsed(output, version):
+    assert _parse_git_version(output) == version
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_expected_trace_follows_the_copy_git_reads(platform):
+    def at(*version):
+        return {case: expected_index(case, platform, version) for case in CASES}
+
+    loose_read, packed_read = at(2, 53, 0), at(2, 52, 0)
+    assert at(2, 56, 0) == loose_read
+    assert at(2, 50, 1) == at(2, 52, 9) == packed_read
+    # Reading the loose copy is what CASE_TRACE records for both families.
+    duplicate_tamper = {case for case in CASES if case.startswith("D7-duplicate-tamper-")}
+    assert len(duplicate_tamper) == 32
+    assert all(loose_read[case] == CASE_TRACE[case] for case in duplicate_tamper)
+    # Where a warmed pack keeps serving (macOS), the two cases that warm both
+    # readers' own children see the same trace from either copy.
+    same = {"D7-duplicate-tamper-3-payload-01", "D7-duplicate-tamper-3-payload-10"}
+    assert ({case for case in CASES if packed_read[case] != loose_read[case]}
+            == duplicate_tamper - (same if platform == "darwin" else set()))
+    for case in duplicate_tamper:
+        _, _, warmth, source, _ = CASES[case][1:]
+        for label, result, _ in TRACES[packed_read[case]]["trace"]["events"]:
+            action, reader = label.split()
+            warmed = source == "payload" and warmth & (1 << int(reader))
+            if (action == "warm" or "tamper-loose" in case
+                    or (platform == "darwin" and warmed)):
+                assert result == {"value": {"bytes": PAYLOAD.hex()}}
+            else:
+                assert result["message"] == f"object {TARGET} does not hash to its name"
+
+
+def test_no_expected_trace_accepts_forged_bytes():
+    assert FORGED.hex() not in json.dumps(TRACES)
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_independent_store_availability(repo, monkeypatch, git_version, case):
     probe, *args = CASES[case]
-    overlay = HOST_CASE_TRACE.get(sys.platform, {})
-    index = overlay[case] if case in overlay else CASE_TRACE[case]
+    index = expected_index(case, sys.platform, git_version)
     if index is None:
         # Host-dependent case with no recorded observation for this platform:
         # the legacy and live legs are still compared; the observed trace is
